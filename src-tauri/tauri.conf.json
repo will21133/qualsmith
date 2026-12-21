@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Qualsmith",
+  "version": "0.1.1",
+  "identifier": "io.github.will21133.qualsmith",
+  "build": {
+    "frontendDist": "loading"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "nsis"
+    ],
+    "category": "Education",
+    "shortDescription": "Qualitative data analysis: code interviews and documents",
+    "longDescription": "Qualsmith is a free desktop app for qualitative data analysis. Import interview transcripts (Word, PDF, text), code them with a nested codebook, write memos, describe participants with attributes, retrieve quotes by code, count codes by case, compare two coders with Cohen's kappa, and export quotes and the codebook to Word or Excel. Projects can be exchanged with NVivo, ATLAS.ti and MAXQDA through REFI-QDA. Works offline. An MCP server lets AI assistants suggest codings that the researcher accepts or rejects one by one.",
+    "copyright": "GPL-3.0-or-later",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../build/resources/": "resources/"
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "English",
+          "SimpChinese"
+        ],
+        "displayLanguageSelector": false
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
+  }
+}

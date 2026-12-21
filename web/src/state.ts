@@ -1,0 +1,233 @@
+// The open project in the interface: local changes with undo and redo, sent to the service in order,
+// and changes made elsewhere (an AI assistant through MCP) picked up by polling.
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { applyChange, isEmptyChange, type Change, type Project, type User } from '../../core/model.ts';
+import { api } from './api.ts';
+import { errText, t } from './i18n.ts';
+import { toast } from './ui.tsx';
+
+type Status = 'saved' | 'saving' | 'error';
+
+export class ProjectState {
+  id: string;
+  project: Project;
+  rev: number;
+  status: Status = 'saved';
+  private undoStack: { change: Change; inverse: Change; label: string }[] = [];
+  private redoStack: { change: Change; inverse: Change; label: string }[] = [];
+  private queue: Change[] = [];
+  private sending = false;
+  private listeners = new Set<() => void>();
+  private version = 0;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  /** Called when another program changed the project (with the number of new suggestions). */
+  onExternal?: (newSuggestions: number) => void;
+
+  constructor(id: string, project: Project, rev: number) {
+    this.id = id;
+    this.project = project;
+    this.rev = rev;
+  }
+
+  subscribe = (f: () => void) => {
+    this.listeners.add(f);
+    return () => void this.listeners.delete(f);
+  };
+  snapshot = () => this.version;
+  private emit() {
+    this.version++;
+    this.listeners.forEach((f) => f());
+  }
+
+  get canUndo() {
+    return this.undoStack.length > 0;
+  }
+  get canRedo() {
+    return this.redoStack.length > 0;
+  }
+  get undoLabel() {
+    return this.undoStack[this.undoStack.length - 1]?.label ?? '';
+  }
+
+  /** Apply a change made by the researcher; it can be undone. Returns false if nothing changed. */
+  apply(change: Change, label = ''): boolean {
+    if (isEmptyChange(change)) return false;
+    const r = applyChange(this.project, change);
+    this.project = r.project;
+    this.undoStack.push({ change, inverse: r.inverse, label });
+    if (this.undoStack.length > 200) this.undoStack.shift();
+    this.redoStack = [];
+    this.send(change);
+    this.emit();
+    return true;
+  }
+
+  undo() {
+    const s = this.undoStack.pop();
+    if (!s) return;
+    const r = applyChange(this.project, s.inverse);
+    this.project = r.project;
+    // The redo is the inverse of what undo did, which also covers changes made in between by others
+    this.redoStack.push({ change: s.inverse, inverse: r.inverse, label: s.label });
+    this.send(s.inverse);
+    this.emit();
+  }
+
+  redo() {
+    const s = this.redoStack.pop();
+    if (!s) return;
+    const r = applyChange(this.project, s.inverse);
+    this.project = r.project;
+    this.undoStack.push({ change: s.inverse, inverse: r.inverse, label: s.label });
+    this.send(s.inverse);
+    this.emit();
+  }
+
+  private send(change: Change) {
+    this.queue.push(change);
+    void this.flush();
+  }
+
+  private async flush() {
+    if (this.sending) return;
+    this.sending = true;
+    this.status = 'saving';
+    this.emit();
+    try {
+      while (this.queue.length) {
+        const ch = this.queue[0];
+        const r = await api.change(this.id, ch, this.rev);
+        this.queue.shift();
+        this.rev = r.rev;
+        if (r.project) {
+          // Someone else changed the project: take theirs (it includes this change) and re-apply what is still queued
+          const before = this.project.codings.filter((k) => k.status === 'suggested').length;
+          let p = r.project;
+          for (const q of this.queue) p = applyChange(p, q).project;
+          this.project = p;
+          const after = p.codings.filter((k) => k.status === 'suggested').length;
+          this.onExternal?.(Math.max(0, after - before));
+        }
+      }
+      this.status = 'saved';
+    } catch (e) {
+      this.status = 'error';
+      toast(`${t('saveFailed')}: ${errText(e)}`, 'error');
+      this.queue = [];
+      // Show what is really saved, so the screen never differs from the file
+      try {
+        const r = await api.get(this.id);
+        this.project = r.project;
+        this.rev = r.rev;
+        this.undoStack = [];
+        this.redoStack = [];
+      } catch {
+        /* the service is gone; the error is shown */
+      }
+    } finally {
+      this.sending = false;
+      this.emit();
+    }
+  }
+
+  /** Check whether the file changed (an AI assistant, another window) and load it. */
+  async poll() {
+    if (this.sending || this.queue.length || document.hidden) return;
+    try {
+      const { rev } = await api.rev(this.id);
+      if (rev === this.rev || this.sending || this.queue.length) return;
+      const r = await api.get(this.id);
+      if (this.sending || this.queue.length) return;
+      const before = this.project.codings.filter((k) => k.status === 'suggested').length;
+      this.project = r.project;
+      this.rev = r.rev;
+      const after = r.project.codings.filter((k) => k.status === 'suggested').length;
+      this.emit();
+      this.onExternal?.(Math.max(0, after - before));
+    } catch {
+      /* the next poll will try again */
+    }
+  }
+
+  start() {
+    this.timer = setInterval(() => void this.poll(), 2000);
+  }
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+  }
+}
+
+/** Re-render when the project state changes. */
+export function useProject(s: ProjectState | null): number {
+  return useSyncExternalStore(s ? s.subscribe : () => () => {}, s ? s.snapshot : () => 0);
+}
+
+/** Load a project and keep it in sync. */
+export function useProjectState(id: string | null): { state: ProjectState | null; error: string | null } {
+  const [state, setState] = useState<ProjectState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const cur = useRef<ProjectState | null>(null);
+  useEffect(() => {
+    let live = true;
+    setError(null);
+    setState(null);
+    if (!id) return;
+    api.get(id).then(
+      (r) => {
+        if (!live) return;
+        const s = new ProjectState(id, r.project, r.rev);
+        cur.current = s;
+        s.start();
+        setState(s);
+      },
+      (e) => live && setError(errText(e)),
+    );
+    return () => {
+      live = false;
+      cur.current?.stop();
+      cur.current = null;
+    };
+  }, [id]);
+  return { state, error };
+}
+
+// ---------- The current coder ----------
+
+const coderKey = (projectId: string) => `qualsmith.coder.${projectId}`;
+
+/** The researcher coding now (per project, remembered on this computer). */
+export function currentCoder(projectId: string, p: Project): User {
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem(coderKey(projectId));
+  } catch {
+    /* ignore */
+  }
+  return p.users.find((u) => u.id === saved && u.kind === 'human') ?? p.users.find((u) => u.kind === 'human') ?? p.users[0];
+}
+
+export function setCurrentCoder(projectId: string, userId: string) {
+  try {
+    localStorage.setItem(coderKey(projectId), userId);
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---------- Recently used codes ----------
+
+export function recentCodes(projectId: string): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(`qualsmith.recent.${projectId}`) ?? '[]');
+  } catch {
+    return [];
+  }
+}
+export function useCode(projectId: string, codeId: string) {
+  const list = [codeId, ...recentCodes(projectId).filter((c) => c !== codeId)].slice(0, 9);
+  try {
+    localStorage.setItem(`qualsmith.recent.${projectId}`, JSON.stringify(list));
+  } catch {
+    /* ignore */
+  }
+}

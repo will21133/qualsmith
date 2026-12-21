@@ -1,0 +1,223 @@
+// Start page: projects on this computer, new project, open a file, example project.
+import { useEffect, useRef, useState } from 'react';
+import { FolderOpen, Plus, FileUp, Sparkles, MoreHorizontal, BookOpen, Languages } from 'lucide-react';
+import { api, fileBase64, type ProjectInfo } from './api.ts';
+import { t, errText, getLang, setLang, useLang } from './i18n.ts';
+import { Confirm, Menu, Modal, toast } from './ui.tsx';
+import { AIDialog, Logo } from './dialogs.tsx';
+
+export function Home({ onOpen }: { onOpen: (id: string) => void }) {
+  useLang();
+  const [list, setList] = useState<ProjectInfo[] | null>(null);
+  const [dialog, setDialog] = useState<null | 'new' | 'ai' | { del: ProjectInfo } | { report: string[]; id: string }>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const refresh = () => api.list().then(setList, (e) => toast(errText(e), 'error'));
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const importFile = async (f: File) => {
+    try {
+      const r = await api.importProject({ name: f.name, data: await fileBase64(f), coder: t('me') });
+      if (r.report.length) setDialog({ report: r.report, id: r.id });
+      else onOpen(r.id);
+    } catch (e) {
+      toast(errText(e), 'error');
+    }
+  };
+
+  const fmtDate = (ms: number) => new Date(ms).toLocaleString(getLang() === 'zh' ? 'zh-CN' : undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  return (
+    <div
+      className="home"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const f = e.dataTransfer.files[0];
+        if (f) void importFile(f);
+      }}
+    >
+      <header className="home-top">
+        <Logo />
+        <span className="spacer" />
+        <button type="button" className="btn ghost" onClick={() => setDialog('ai')}>
+          <Sparkles size={14} /> {t('connectAI')}
+        </button>
+        <button type="button" className="btn ghost" title={t('language')} onClick={() => setLang(getLang() === 'zh' ? 'en' : 'zh')}>
+          <Languages size={14} /> {getLang() === 'zh' ? 'English' : '中文'}
+        </button>
+      </header>
+      <main className="home-main">
+        <div className="home-intro">
+          <h1>{t('homeTitle')}</h1>
+          <p className="muted">{t('homeSub')}</p>
+          <div className="home-actions">
+            <button type="button" className="btn primary" onClick={() => setDialog('new')}>
+              <Plus size={14} /> {t('newProject')}
+            </button>
+            <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
+              <FileUp size={14} /> {t('openProjectFile')}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                api.example(getLang()).then(
+                  (r) => onOpen(r.id),
+                  (e) => toast(errText(e), 'error'),
+                )
+              }
+            >
+              <BookOpen size={14} /> {t('tryExample')}
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".qdpx,.qualsmith"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void importFile(f);
+              }}
+            />
+          </div>
+          <p className="muted small">{t('openHint')}</p>
+        </div>
+        <section className="home-list">
+          <h2>{t('projects')}</h2>
+          {list === null ? (
+            <p className="muted">{t('loading')}</p>
+          ) : list.length === 0 ? (
+            <p className="muted empty">{t('noProjects')}</p>
+          ) : (
+            <ul className="project-cards">
+              {list.map((p) => (
+                <li key={p.id} className="project-card">
+                  <button type="button" className="project-open" onClick={() => onOpen(p.id)}>
+                    <span className="project-name">{p.name}</span>
+                    <span className="project-meta">
+                      {t('countDocs', { n: p.documents })} · {t('countCodes', { n: p.codes })} · {t('countCodings', { n: p.codings })}
+                      {p.suggestions > 0 && <span className="badge ai">{t('countSuggestions', { n: p.suggestions })}</span>}
+                    </span>
+                    <span className="project-date">
+                      {fmtDate(p.modified)}
+                      {p.aiAccess && (
+                        <span className="ai-on" title={t('aiAccessOn')}>
+                          <Sparkles size={11} /> AI
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                  <Menu
+                    align="right"
+                    trigger={(open) => (
+                      <button type="button" className="icon-btn" aria-label={t('more')} title={t('more')} onClick={open}>
+                        <MoreHorizontal size={15} />
+                      </button>
+                    )}
+                    items={[
+                      { label: t('duplicate'), run: () => api.duplicate(p.id, getLang()).then(refresh, (e) => toast(errText(e), 'error')) },
+                      { label: t('delete'), danger: true, run: () => setDialog({ del: p }) },
+                    ]}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+          <button type="button" className="link small data-folder" onClick={() => api.openDataFolder()}>
+            <FolderOpen size={12} /> {t('openDataFolder')}
+          </button>
+        </section>
+      </main>
+      {dialog === 'new' && <NewProjectDialog onClose={() => setDialog(null)} onCreated={onOpen} />}
+      {dialog === 'ai' && <AIDialog onClose={() => setDialog(null)} />}
+      {dialog && typeof dialog === 'object' && 'del' in dialog && (
+        <Confirm
+          title={t('deleteProjectQ', { name: dialog.del.name })}
+          body={t('deleteProjectBody')}
+          danger
+          onClose={() => setDialog(null)}
+          onConfirm={() => api.remove(dialog.del.id).then(refresh, (e) => toast(errText(e), 'error'))}
+        />
+      )}
+      {dialog && typeof dialog === 'object' && 'report' in dialog && (
+        <Modal
+          title={t('importReport')}
+          onClose={() => onOpen(dialog.id)}
+          footer={
+            <button type="button" className="btn primary" onClick={() => onOpen(dialog.id)}>
+              {t('openProject')}
+            </button>
+          }
+        >
+          <p>{t('importReportIntro')}</p>
+          <ul className="report-list">
+            {dialog.report.map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+  const [name, setName] = useState('');
+  const [coder, setCoder] = useState(() => {
+    try {
+      return localStorage.getItem('qualsmith.myName') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const create = () => {
+    try {
+      localStorage.setItem('qualsmith.myName', coder.trim());
+    } catch {
+      /* ignore */
+    }
+    api.create({ name: name.trim() || t('newProject'), coder: coder.trim() || t('me'), lang: getLang() }).then(
+      (r) => onCreated(r.id),
+      (e) => toast(errText(e), 'error'),
+    );
+  };
+  return (
+    <Modal
+      title={t('newProject')}
+      onClose={onClose}
+      width={420}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancel')}
+          </button>
+          <button type="button" className="btn primary" onClick={create}>
+            {t('create')}
+          </button>
+        </>
+      }
+    >
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          create();
+        }}
+      >
+        <label className="field">
+          <span>{t('projectName')}</span>
+          <input className="input" autoFocus value={name} placeholder={t('projectNameHint')} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>{t('yourName')}</span>
+          <input className="input" value={coder} placeholder={t('me')} onChange={(e) => setCoder(e.target.value)} />
+          <span className="muted small">{t('yourNameHint')}</span>
+        </label>
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}

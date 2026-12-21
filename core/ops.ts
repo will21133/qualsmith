@@ -1,0 +1,434 @@
+// Operations on a project. Each returns a Change (see model.ts); nothing here mutates the project.
+import {
+  UserError,
+  applyChange,
+  mergeChanges,
+  newId,
+  now,
+  nextColor,
+  descendants,
+  findCode,
+  findDoc,
+  codePath,
+  LIMITS,
+  normalizeText,
+  type Change,
+  type Code,
+  type Coding,
+  type Doc,
+  type Project,
+  type User,
+  type Case,
+  type Memo,
+  type MemoTarget,
+  type Variable,
+} from './model.ts';
+
+const cleanName = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, LIMITS.name);
+
+// ---------- Coders ----------
+
+export function ensureUser(p: Project, name: string, kind: User['kind']): { user: User; change: Change } {
+  const n = cleanName(name) || (kind === 'ai' ? 'AI assistant' : 'Me');
+  const hit = p.users.find((u) => u.kind === kind && u.name.toLowerCase() === n.toLowerCase());
+  if (hit) return { user: hit, change: {} };
+  const user: User = { id: newId(), name: n, kind };
+  return { user, change: { upsert: { users: [user] } } };
+}
+
+// ---------- Documents ----------
+
+export function addDocument(p: Project, name: string, text: string, source = ''): { doc: Doc; change: Change } {
+  if (p.documents.length >= LIMITS.documents) throw new UserError(`A project can hold at most ${LIMITS.documents} documents.`, `一个项目最多 ${LIMITS.documents} 份文档。`);
+  const t = normalizeText(text);
+  if (!t) throw new UserError(`"${name}" has no text.`, `“${name}”没有文字内容。`);
+  if (t.length > LIMITS.text) throw new UserError(`"${name}" is too long (over ${LIMITS.text / 1e6} million characters).`, `“${name}”太长（超过 ${LIMITS.text / 1e6} 百万字）。`);
+  // Unique name
+  const taken = new Set(p.documents.map((d) => d.name.toLowerCase()));
+  let n = cleanName(name) || 'Document';
+  if (taken.has(n.toLowerCase())) {
+    const m = n.match(/^(.*?)(\.[a-z0-9]{1,5})?$/i)!;
+    for (let k = 2; ; k++) {
+      const cand = `${m[1]} (${k})${m[2] ?? ''}`;
+      if (!taken.has(cand.toLowerCase())) {
+        n = cand;
+        break;
+      }
+    }
+  }
+  const doc: Doc = { id: newId(), name: n, text: t, source: source.slice(0, 400), created: now() };
+  return { doc, change: { upsert: { documents: [doc] } } };
+}
+
+export function removeDocuments(p: Project, ids: string[]): Change {
+  const set = new Set(ids);
+  return {
+    remove: {
+      documents: ids,
+      codings: p.codings.filter((k) => set.has(k.doc)).map((k) => k.id),
+      memos: p.memos.filter((m) => m.target.kind === 'document' && set.has(m.target.id ?? '')).map((m) => m.id),
+    },
+    upsert: { cases: p.cases.filter((c) => c.docs.some((d) => set.has(d))).map((c) => ({ ...c, docs: c.docs.filter((d) => !set.has(d)) })) },
+  };
+}
+
+// ---------- Codes ----------
+
+export function addCode(p: Project, o: { name: string; parent?: string | null; description?: string; color?: string; user: string }): { code: Code; change: Change } {
+  const name = cleanName(o.name);
+  if (!name) throw new UserError('A code needs a name.', '码需要一个名称。');
+  if (p.codes.length >= LIMITS.codes) throw new UserError(`A project can hold at most ${LIMITS.codes} codes.`, `一个项目最多 ${LIMITS.codes} 个码。`);
+  const parent = o.parent ?? null;
+  if (parent && !p.codes.some((c) => c.id === parent)) throw new UserError('The parent code does not exist.', '上级码不存在。');
+  if (p.codes.some((c) => c.parent === parent && c.name.toLowerCase() === name.toLowerCase()))
+    throw new UserError(`There is already a code "${name}" here.`, `这里已经有名为“${name}”的码。`);
+  const code: Code = {
+    id: newId(),
+    name,
+    color: o.color && /^#[0-9a-fA-F]{6}$/.test(o.color) ? o.color.toLowerCase() : parent ? (p.codes.find((c) => c.id === parent)?.color ?? nextColor(p)) : nextColor(p),
+    description: (o.description ?? '').slice(0, LIMITS.description),
+    parent,
+    created: now(),
+    createdBy: o.user,
+  };
+  return { code, change: { upsert: { codes: [code] } } };
+}
+
+export function updateCode(p: Project, codeId: string, patch: Partial<Pick<Code, 'name' | 'description' | 'color' | 'parent'>>): Change {
+  const c = p.codes.find((x) => x.id === codeId);
+  if (!c) throw new UserError('Code not found.', '找不到这个码。');
+  const next: Code = { ...c };
+  if (patch.name !== undefined) {
+    const n = cleanName(patch.name);
+    if (!n) throw new UserError('A code needs a name.', '码需要一个名称。');
+    next.name = n;
+  }
+  if (patch.description !== undefined) next.description = patch.description.slice(0, LIMITS.description);
+  if (patch.color !== undefined) {
+    if (!/^#[0-9a-fA-F]{6}$/.test(patch.color)) throw new UserError('Colours are written like #2f6fdf.', '颜色的写法如 #2f6fdf。');
+    next.color = patch.color.toLowerCase();
+  }
+  if (patch.parent !== undefined) {
+    if (patch.parent !== null) {
+      if (!p.codes.some((x) => x.id === patch.parent)) throw new UserError('The parent code does not exist.', '上级码不存在。');
+      if (descendants(p, codeId).has(patch.parent)) throw new UserError('A code cannot be moved under itself or one of its subcodes.', '不能把码移到它自己或它的子码下面。');
+    }
+    next.parent = patch.parent;
+  }
+  if (p.codes.some((x) => x.id !== codeId && x.parent === next.parent && x.name.toLowerCase() === next.name.toLowerCase()))
+    throw new UserError(`There is already a code "${next.name}" here.`, `这里已经有名为“${next.name}”的码。`);
+  return { upsert: { codes: [next] } };
+}
+
+/** Delete a code: its codings and memos go; its subcodes move up to its parent. */
+export function deleteCode(p: Project, codeId: string): Change {
+  const c = p.codes.find((x) => x.id === codeId);
+  if (!c) throw new UserError('Code not found.', '找不到这个码。');
+  const codings = p.codings.filter((k) => k.code === codeId).map((k) => k.id);
+  const codingSet = new Set(codings);
+  return {
+    remove: {
+      codes: [codeId],
+      codings,
+      memos: p.memos.filter((m) => (m.target.kind === 'code' && m.target.id === codeId) || (m.target.kind === 'coding' && codingSet.has(m.target.id ?? ''))).map((m) => m.id),
+    },
+    upsert: { codes: p.codes.filter((x) => x.parent === codeId).map((x) => ({ ...x, parent: c.parent })) },
+  };
+}
+
+/** Merge code `from` into `into`: codings move over (overlaps of the same coder join), subcodes move, descriptions are kept. */
+export function mergeCodes(p: Project, from: string, into: string): Change {
+  if (from === into) throw new UserError('Choose two different codes.', '请选择两个不同的码。');
+  const a = p.codes.find((x) => x.id === from);
+  const b = p.codes.find((x) => x.id === into);
+  if (!a || !b) throw new UserError('Code not found.', '找不到这个码。');
+  if (descendants(p, from).has(into)) throw new UserError('A code cannot be merged into one of its own subcodes.', '不能把码合并到它自己的子码里。');
+  const moved = p.codings.filter((k) => k.code === from).map((k) => ({ ...k, code: into }));
+  // Join overlaps with existing codings of the target by the same coder and status
+  const pool = [...p.codings.filter((k) => k.code === into), ...moved];
+  const { keep, drop } = joinOverlaps(pool);
+  const description = [b.description, a.description ? `${a.name}: ${a.description}` : ''].filter(Boolean).join('\n\n').slice(0, LIMITS.description);
+  return {
+    upsert: {
+      codes: [{ ...b, description }, ...p.codes.filter((x) => x.parent === from).map((x) => ({ ...x, parent: into }))],
+      codings: keep,
+      memos: p.memos.filter((m) => m.target.kind === 'code' && m.target.id === from).map((m) => ({ ...m, target: { kind: 'code' as const, id: into }, title: m.title || a.name })),
+    },
+    remove: { codes: [from], codings: drop.filter((x) => !keep.some((k) => k.id === x)) },
+  };
+}
+
+/** Within one code: join overlapping or touching codings of the same coder, document and status. */
+function joinOverlaps(list: Coding[]): { keep: Coding[]; drop: string[] } {
+  const groups = new Map<string, Coding[]>();
+  for (const k of list) {
+    const key = `${k.doc}|${k.user}|${k.status}|${k.code}`;
+    groups.set(key, [...(groups.get(key) ?? []), k]);
+  }
+  const keep: Coding[] = [];
+  const drop: string[] = [];
+  for (const g of groups.values()) {
+    g.sort((x, y) => x.start - y.start || y.end - x.end);
+    let cur: Coding | undefined;
+    for (const k of g) {
+      const c: Coding | undefined = cur;
+      if (c && k.start <= c.end) {
+        if (k.end > c.end || k.rationale) cur = { ...c, end: Math.max(c.end, k.end), rationale: [c.rationale, k.rationale].filter(Boolean).join(' / ').slice(0, 4000) };
+        drop.push(k.id);
+      } else {
+        if (c) keep.push(c);
+        cur = k;
+      }
+    }
+    if (cur) keep.push(cur);
+  }
+  return { keep, drop };
+}
+
+// ---------- Coding ----------
+
+/** Snap a selection to whole characters and trim surrounding white space. */
+export function trimSpan(text: string, start: number, end: number): [number, number] {
+  let s = Math.max(0, Math.min(start, end));
+  let e = Math.min(text.length, Math.max(start, end));
+  while (s < e && /\s/.test(text[s])) s++;
+  while (e > s && /\s/.test(text[e - 1])) e--;
+  // Never split a surrogate pair
+  if (s > 0 && /[\uDC00-\uDFFF]/.test(text[s] ?? '')) s--;
+  if (e < text.length && /[\uDC00-\uDFFF]/.test(text[e] ?? '')) e++;
+  return [s, e];
+}
+
+/**
+ * Code a span. A confirmed coding by the same coder with the same code that overlaps or touches is extended
+ * instead of adding a second one, as in NVivo.
+ */
+export function codeSpan(
+  p: Project,
+  o: { doc: string; start: number; end: number; code: string; user: string; status?: Coding['status']; rationale?: string },
+): { coding: Coding; change: Change } {
+  const d = p.documents.find((x) => x.id === o.doc);
+  if (!d) throw new UserError('Document not found.', '找不到这个文档。');
+  if (!p.codes.some((c) => c.id === o.code)) throw new UserError('Code not found.', '找不到这个码。');
+  if (!p.users.some((u) => u.id === o.user)) throw new UserError('Unknown coder.', '未知的编码者。');
+  const [start, end] = trimSpan(d.text, o.start, o.end);
+  if (end <= start) throw new UserError('Select some text first.', '请先选中一段文字。');
+  if (p.codings.length >= LIMITS.codings) throw new UserError('This project has reached the limit of codings.', '这个项目的编码数量已达上限。');
+  const status = o.status ?? 'confirmed';
+  const base: Coding = { id: newId(), doc: o.doc, start, end, code: o.code, user: o.user, created: now(), status, rationale: (o.rationale ?? '').slice(0, 4000) };
+  const same = p.codings.filter((k) => k.doc === o.doc && k.code === o.code && k.user === o.user && k.status === status && k.start <= end && k.end >= start);
+  if (!same.length) return { coding: base, change: { upsert: { codings: [base] } } };
+  const first = same.reduce((a, b) => (a.start <= b.start ? a : b));
+  const merged: Coding = {
+    ...first,
+    start: Math.min(start, ...same.map((k) => k.start)),
+    end: Math.max(end, ...same.map((k) => k.end)),
+    rationale: [...new Set([...same.map((k) => k.rationale), base.rationale].filter(Boolean))].join(' / ').slice(0, 4000),
+  };
+  return { coding: merged, change: { upsert: { codings: [merged] }, remove: { codings: same.filter((k) => k.id !== first.id).map((k) => k.id) } } };
+}
+
+/** Remove a code from part of a text: codings by this coder are cut around the span (or removed). */
+export function uncodeSpan(p: Project, o: { doc: string; start: number; end: number; code: string; user?: string }): Change {
+  const ups: Coding[] = [];
+  const rem: string[] = [];
+  for (const k of p.codings) {
+    if (k.doc !== o.doc || k.code !== o.code || (o.user && k.user !== o.user) || k.end <= o.start || k.start >= o.end) continue;
+    rem.push(k.id);
+    if (k.start < o.start) ups.push({ ...k, id: newId(), end: o.start });
+    if (k.end > o.end) ups.push({ ...k, id: newId(), start: o.end });
+  }
+  return { upsert: { codings: ups }, remove: { codings: rem } };
+}
+
+export function removeCodings(p: Project, ids: string[]): Change {
+  const set = new Set(ids);
+  return { remove: { codings: ids, memos: p.memos.filter((m) => m.target.kind === 'coding' && set.has(m.target.id ?? '')).map((m) => m.id) } };
+}
+
+// ---------- Finding quotes ----------
+
+/** Positions in `text` where `quote` occurs, ignoring differences in white space, quotation marks and dashes. */
+export function findQuote(text: string, quote: string): [number, number][] {
+  const fold = (c: string) =>
+    /[‘’‚‛′`´]/.test(c) ? "'" : /[“”„‟″«»「」『』]/.test(c) ? '"' : /[‐-―−]/.test(c) ? '-' : c === '…' ? '...' : c.toLowerCase();
+  // Text without white space, with a map back to original positions
+  const chars: string[] = [];
+  const pos: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (/\s/.test(c)) continue;
+    const f = fold(c);
+    for (const x of f) (chars.push(x), pos.push(i));
+  }
+  const hay = chars.join('');
+  const needle = [...quote.normalize('NFC')].filter((c) => !/\s/.test(c)).map(fold).join('');
+  if (!needle) return [];
+  const out: [number, number][] = [];
+  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) out.push([pos[i], pos[i + needle.length - 1] + 1]);
+  return out;
+}
+
+export interface QuoteItem {
+  document: string;
+  quote: string;
+  code: string;
+  rationale?: string;
+  occurrence?: number;
+}
+
+/** Suggestions from an AI assistant: each quote must be found in the document. Returns per-item results. */
+export function suggestCodings(
+  p: Project,
+  items: QuoteItem[],
+  ai: User,
+  createCodes: boolean,
+): { change: Change; results: { index: number; ok: boolean; id?: string; error?: string; code?: string; document?: string; start?: number; end?: number }[] } {
+  let cur = p;
+  let change: Change = {};
+  const results: { index: number; ok: boolean; id?: string; error?: string; code?: string; document?: string; start?: number; end?: number }[] = [];
+  items.forEach((it, index) => {
+    try {
+      const d = findDoc(cur, it.document);
+      if (!d) throw new UserError(`No document "${it.document}". Call list_documents for the names.`);
+      let c = findCode(cur, it.code);
+      if (!c) {
+        if (!createCodes) throw new UserError(`No code "${it.code}". Create it first (create_codes) or pass create_missing_codes: true.`);
+        const parts = it.code.split(/\s*[›/>]\s*/).filter(Boolean);
+        let parent: string | null = null;
+        for (const part of parts) {
+          const existing = cur.codes.find((x) => x.parent === parent && x.name.toLowerCase() === part.toLowerCase());
+          if (existing) {
+            parent = existing.id;
+            continue;
+          }
+          const made = addCode(cur, { name: part, parent, user: ai.id });
+          cur = applyChange(cur, made.change).project;
+          change = mergeChanges(change, made.change);
+          parent = made.code.id;
+        }
+        c = cur.codes.find((x) => x.id === parent)!;
+      }
+      const hits = findQuote(d.text, it.quote);
+      if (!hits.length) throw new UserError(`The quote was not found in "${d.name}". Copy it exactly from read_document (it may span lines; spacing does not matter).`);
+      const occ = it.occurrence ?? 1;
+      if (hits.length > 1 && it.occurrence === undefined)
+        throw new UserError(`The quote occurs ${hits.length} times in "${d.name}". Make it longer, or give occurrence (1 = first).`);
+      if (occ < 1 || occ > hits.length) throw new UserError(`occurrence must be between 1 and ${hits.length}.`);
+      const [start, end] = hits[occ - 1];
+      const dup = cur.codings.find((k) => k.doc === d.id && k.code === c!.id && k.start === start && k.end === end && (k.user === ai.id || k.status === 'confirmed'));
+      if (dup) throw new UserError(dup.status === 'confirmed' ? `This passage is already coded "${c.name}".` : `This suggestion was already made.`);
+      const r = codeSpan(cur, { doc: d.id, start, end, code: c.id, user: ai.id, status: 'suggested', rationale: it.rationale });
+      cur = applyChange(cur, r.change).project;
+      change = mergeChanges(change, r.change);
+      results.push({ index, ok: true, id: r.coding.id, code: codePath(cur, c.id), document: d.name, start, end });
+    } catch (e) {
+      results.push({ index, ok: false, error: (e as Error).message });
+    }
+  });
+  return { change, results };
+}
+
+/** Accept or reject suggestions. Accepted ones become confirmed codings (still credited to the AI coder). */
+export function reviewSuggestions(p: Project, ids: string[], decision: 'accept' | 'reject', reviewer: User, via: string): Change {
+  const set = new Set(ids);
+  const sug = p.codings.filter((k) => set.has(k.id) && k.status === 'suggested');
+  if (!sug.length) throw new UserError('No open suggestions with these ids.', '没有这些编号的待处理建议。');
+  const t = now();
+  const names = sug.map((k) => `${codePath(p, k.code)} @ ${p.documents.find((d) => d.id === k.doc)?.name} [${k.start}–${k.end}]`);
+  const log = [{ at: t, user: reviewer.id, action: decision === 'accept' ? 'accept-suggestions' : 'reject-suggestions', detail: `${via}: ${sug.length} — ${names.slice(0, 30).join('; ')}${names.length > 30 ? '; …' : ''}`.slice(0, 8000) }];
+  if (decision === 'reject') return { remove: { codings: sug.map((k) => k.id) }, log };
+  return { upsert: { codings: sug.map((k) => ({ ...k, status: 'confirmed' as const, reviewedBy: reviewer.id, reviewedAt: t })) }, log };
+}
+
+// ---------- Cases and attributes ----------
+
+export function upsertCase(p: Project, o: { name: string; docs?: string[]; values?: Record<string, string>; id?: string }): { kase: Case; change: Change } {
+  const name = cleanName(o.name);
+  if (!name) throw new UserError('A case needs a name.', '个案需要一个名称。');
+  const existing = (o.id && p.cases.find((c) => c.id === o.id)) || p.cases.find((c) => c.name.toLowerCase() === name.toLowerCase());
+  const docs = o.docs ?? existing?.docs ?? [];
+  for (const d of docs) if (!p.documents.some((x) => x.id === d)) throw new UserError('Document not found.', '找不到这个文档。');
+  const kase: Case = { id: existing?.id ?? newId(), name, docs: [...new Set(docs)], values: { ...(existing?.values ?? {}), ...(o.values ?? {}) } };
+  // A document belongs to at most one case
+  const others = p.cases.filter((c) => c.id !== kase.id && c.docs.some((d) => kase.docs.includes(d))).map((c) => ({ ...c, docs: c.docs.filter((d) => !kase.docs.includes(d)) }));
+  return { kase, change: { upsert: { cases: [kase, ...others] } } };
+}
+
+/** One case per document (named after the document), for documents not in a case yet. */
+export function casesForDocuments(p: Project, docIds: string[]): Change {
+  let cur = p;
+  let change: Change = {};
+  for (const id of docIds) {
+    const d = cur.documents.find((x) => x.id === id);
+    if (!d || cur.cases.some((c) => c.docs.includes(id))) continue;
+    let name = d.name.replace(/\.[a-z0-9]+$/i, '').slice(0, LIMITS.name) || 'Case';
+    for (let k = 2; cur.cases.some((c) => c.name.toLowerCase() === name.toLowerCase()); k++) name = `${d.name.replace(/\.[a-z0-9]+$/i, '')} (${k})`;
+    const r = upsertCase(cur, { name, docs: [id] });
+    cur = applyChange(cur, r.change).project;
+    change = mergeChanges(change, r.change);
+  }
+  return change;
+}
+
+export function addVariable(p: Project, name: string, type: Variable['type'] = 'text'): { variable: Variable; change: Change } {
+  const n = cleanName(name);
+  if (!n) throw new UserError('An attribute needs a name.', '属性需要一个名称。');
+  const hit = p.variables.find((v) => v.name.toLowerCase() === n.toLowerCase());
+  if (hit) return { variable: hit, change: {} };
+  const variable: Variable = { id: newId(), name: n, type };
+  return { variable, change: { upsert: { variables: [variable] } } };
+}
+
+/** Attribute table rows (first column = case name) → cases and attributes. Documents are matched by name when a case has none. */
+export function casesFromTable(p: Project, header: string[], rows: string[][]): Change {
+  let cur = p;
+  let change: Change = {};
+  const vars: string[] = [];
+  for (const h of header.slice(1)) {
+    const r = addVariable(cur, h || 'Attribute');
+    cur = applyChange(cur, r.change).project;
+    change = mergeChanges(change, r.change);
+    vars.push(r.variable.id);
+  }
+  for (const row of rows) {
+    const name = String(row[0] ?? '').trim();
+    if (!name) continue;
+    const values: Record<string, string> = {};
+    vars.forEach((v, i) => {
+      const x = String(row[i + 1] ?? '').trim();
+      if (x) values[v] = x;
+    });
+    const existing = cur.cases.find((c) => c.name.toLowerCase() === name.toLowerCase());
+    const docs = existing?.docs.length ? existing.docs : cur.documents.filter((d) => d.name.replace(/\.[a-z0-9]+$/i, '').toLowerCase().startsWith(name.toLowerCase())).filter((d) => !cur.cases.some((c) => c.docs.includes(d.id))).map((d) => d.id);
+    const r = upsertCase(cur, { name, values, docs });
+    cur = applyChange(cur, r.change).project;
+    change = mergeChanges(change, r.change);
+  }
+  // Fix up variable types: numbers if every value is a number
+  for (const v of vars) {
+    const vals = cur.cases.map((c) => c.values[v]).filter((x) => x !== undefined && x !== '');
+    if (vals.length && vals.every((x) => /^-?\d+(\.\d+)?$/.test(x!))) {
+      const vv = cur.variables.find((x) => x.id === v)!;
+      if (vv.type !== 'number') change = mergeChanges(change, { upsert: { variables: [{ ...vv, type: 'number' }] } });
+    }
+  }
+  return change;
+}
+
+// ---------- Memos ----------
+
+export function writeMemo(p: Project, o: { target: MemoTarget; text: string; title?: string; user: string; id?: string }): { memo: Memo; change: Change } {
+  const t = o.target;
+  if (t.kind !== 'project') {
+    const ok =
+      (t.kind === 'document' && p.documents.some((x) => x.id === t.id)) ||
+      (t.kind === 'code' && p.codes.some((x) => x.id === t.id)) ||
+      (t.kind === 'coding' && p.codings.some((x) => x.id === t.id)) ||
+      (t.kind === 'case' && p.cases.some((x) => x.id === t.id));
+    if (!ok) throw new UserError('The memo target was not found.', '找不到备忘所属的对象。');
+  }
+  const existing = o.id ? p.memos.find((m) => m.id === o.id) : undefined;
+  const memo: Memo = { id: existing?.id ?? newId(), title: (o.title ?? existing?.title ?? '').slice(0, LIMITS.name), text: o.text.slice(0, LIMITS.memo), target: { kind: t.kind, ...(t.kind === 'project' ? {} : { id: t.id }) }, user: existing?.user ?? o.user, modified: now() };
+  return { memo, change: { upsert: { memos: [memo] } } };
+}
