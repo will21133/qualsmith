@@ -1802,3 +1802,5 @@ tr:hover .icon-btn.hover,
     grid-template-columns: 1fr;
   }
 }
+
+.toast .link { color: #bfe6d6; }
