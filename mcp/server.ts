@@ -80,13 +80,17 @@ export function createMcpServer(store: Store): McpServer {
       const u = aiUser(p0, assistant);
       const p = applyChange(p0, u.change).project;
       const r = fn(p, u.user);
-      const change = mergeChanges(mergeChanges(u.change, r.change), { log: [logEntry(u.user, r.action, r.log)] });
+      const change = mergeChanges(mergeChanges(u.change, r.change), r.log ? { log: [logEntry(u.user, r.action, r.log)] } : {});
       return { change, result: r.result };
     }).result;
   };
   const doc = (p: Project, ref: string) => {
     const d = findDoc(p, ref);
-    if (!d) throw new UserError(`No document "${ref}" in "${p.name}". Call list_documents for the names.`);
+    if (!d) {
+      const want = ref.toLowerCase().replace(/\.[a-z0-9]+$/, '').trim();
+      const near = p.documents.filter((x) => want && x.name.toLowerCase().includes(want)).map((x) => x.name);
+      throw new UserError(`No document "${ref}" in "${p.name}".${near.length ? ` Did you mean: ${near.slice(0, 5).join('; ')}?` : ' Call list_documents for the names.'}`);
+    }
     return d;
   };
   const code = (p: Project, ref: string) => {
@@ -268,6 +272,7 @@ export function createMcpServer(store: Store): McpServer {
       const d = doc(p, document);
       const paras = paragraphs(d.text);
       const from = Math.max(1, from_paragraph ?? 1);
+      if (from > paras.length) throw new UserError(`"${d.name}" has ${paras.length} paragraphs; from_paragraph must be at most ${paras.length}.`);
       const out: { n: number; text: string; codings?: string[] }[] = [];
       let size = 0;
       const users = new Map(p.users.map((u) => [u.id, u]));
@@ -324,7 +329,11 @@ export function createMcpServer(store: Store): McpServer {
           total++;
           if (hits.length >= (max_results ?? 50)) continue;
           const s = m.index!;
-          hits.push({ document: d.name, paragraph: paragraphAt(paras, s), match: m[0], context: `${s > 100 ? '…' : ''}${d.text.slice(Math.max(0, s - 100), s + m[0].length + 100).replace(/\s+/g, ' ')}${s + m[0].length + 100 < d.text.length ? '…' : ''}` });
+          // Context stays within the paragraph, so quotes copied from it do not cross paragraphs
+          const para = paras.find((x) => x.start <= s && s < x.end) ?? { start: 0, end: d.text.length };
+          const a = Math.max(para.start, s - 120);
+          const b = Math.min(para.end, s + m[0].length + 120);
+          hits.push({ document: d.name, paragraph: paragraphAt(paras, s), match: m[0], context: `${a > para.start ? '…' : ''}${d.text.slice(a, b)}${b < para.end ? '…' : ''}` });
         }
       }
       return { total, shown: hits.length, results: hits };
@@ -428,7 +437,15 @@ export function createMcpServer(store: Store): McpServer {
           result: {
             added: okN,
             failed: r.results.length - okN,
-            results: r.results.map((x) => (x.ok ? { index: x.index, ok: true, id: x.id, code: x.code, document: x.document } : { index: x.index, ok: false, error: x.error })),
+            results: r.results.map((x) => {
+              if (!x.ok) return { index: x.index, ok: false, error: x.error };
+              const d = p.documents.find((y) => y.name === x.document)!;
+              const text = d.text.slice(x.start!, x.end!);
+              const warnings: string[] = [];
+              if (text.trim().length < 15) warnings.push('Very short quote: a reader may not see why it fits the code. Prefer a whole sentence.');
+              if (text.includes('\n')) warnings.push('The quote spans more than one paragraph (speaker turns).');
+              return { index: x.index, ok: true, id: x.id, code: x.code, document: x.document, paragraph: paragraphAt(paragraphs(d.text), x.start!), matched: text.length > 120 ? text.slice(0, 117) + '…' : text, ...(warnings.length ? { warnings } : {}) };
+            }),
             note: okN ? 'The researcher will see these as AI suggestions in Qualsmith and accept or reject each one.' : undefined,
           },
           action: 'suggest',
@@ -442,7 +459,7 @@ export function createMcpServer(store: Store): McpServer {
     'list_suggestions',
     {
       title: 'List suggestions',
-      description: 'Open (unreviewed) AI suggestions with their quote, code, rationale and who made them.',
+      description: 'Open (unreviewed) AI suggestions, numbered in document order, with their quote, code, paragraph, rationale and who made them. For decisions already made, see suggestion_history.',
       inputSchema: { project: projectArg, document: z.string().optional() },
       annotations: { readOnlyHint: true },
     },
@@ -451,11 +468,13 @@ export function createMcpServer(store: Store): McpServer {
       const d = document ? doc(p, document) : null;
       const users = new Map(p.users.map((u) => [u.id, u.name]));
       const docs = new Map(p.documents.map((x) => [x.id, x]));
+      const order = new Map(p.documents.map((x, i) => [x.id, i]));
       return p.codings
         .filter((k) => k.status === 'suggested' && (!d || k.doc === d.id))
-        .map((k) => {
+        .sort((a, b) => order.get(a.doc)! - order.get(b.doc)! || a.start - b.start)
+        .map((k, i) => {
           const dd = docs.get(k.doc)!;
-          return { id: k.id, document: dd.name, paragraph: paragraphAt(paragraphs(dd.text), k.start), code: codePath(p, k.code), quote: dd.text.slice(k.start, k.end), rationale: k.rationale, by: users.get(k.user) };
+          return { n: i + 1, id: k.id, document: dd.name, paragraph: paragraphAt(paragraphs(dd.text), k.start), code: codePath(p, k.code), quote: dd.text.slice(k.start, k.end), rationale: k.rationale, by: users.get(k.user) };
         });
     }),
   );
@@ -465,17 +484,49 @@ export function createMcpServer(store: Store): McpServer {
     {
       title: 'Review suggestions',
       description:
-        'Accept or reject suggestions ON THE RESEARCHER\'S EXPLICIT INSTRUCTION only, after they have read them (normally they review in Qualsmith). Put the researcher\'s own words in researcher_instruction; they are written to the audit log. Never accept your own suggestions on your own initiative. Withdrawing your own suggestions (decision "reject") is fine when you made a mistake.',
-      inputSchema: { project: projectArg, ids: z.array(z.string()).min(1).max(500), decision: z.enum(['accept', 'reject']), researcher_instruction: z.string().min(3).max(1000), assistant_name: assistantArg },
+        'decision "withdraw": take back your OWN open suggestions (for example ones you made by mistake); logged as yours, no instruction needed. decision "accept" or "reject": ONLY on the researcher\'s explicit instruction after they have read the suggestions (normally they review in Qualsmith). Put the researcher\'s own words in researcher_instruction; they are written to the audit log, and these decisions are reported as relayed through you. Never accept your own suggestions on your own initiative.',
+      inputSchema: { project: projectArg, ids: z.array(z.string()).min(1).max(500), decision: z.enum(['accept', 'reject', 'withdraw']), researcher_instruction: z.string().max(1000).optional(), assistant_name: assistantArg },
     },
-    wrap(({ project, ids, decision, researcher_instruction, assistant_name }: { project: string; ids: string[]; decision: 'accept' | 'reject'; researcher_instruction: string; assistant_name?: string }) =>
-      aiWrite(project, assistant_name, (p, ai) => {
+    wrap(({ project, ids, decision, researcher_instruction, assistant_name }: { project: string; ids: string[]; decision: 'accept' | 'reject' | 'withdraw'; researcher_instruction?: string; assistant_name?: string }) => {
+      if (decision !== 'withdraw' && (researcher_instruction ?? '').trim().length < 3)
+        throw new UserError('Accepting or rejecting is the researcher\'s decision: give their words in researcher_instruction. To take back your own suggestions, use decision "withdraw".');
+      return aiWrite<Record<string, unknown>>(project, assistant_name, (p, ai) => {
+        const open = (x: string) => p.codings.some((k) => k.id === x && k.status === 'suggested' && (decision !== 'withdraw' || k.user === ai.id));
+        const n = ids.filter(open).length;
+        if (decision === 'withdraw') {
+          const change = ops.reviewSuggestions(p, ids, 'withdraw', ai, `withdrawn by ${ai.name}`);
+          return { change, result: { withdrawn: n }, action: 'withdraw-suggestions', log: '' };
+        }
         const human = p.users.find((u) => u.kind === 'human') ?? ai;
-        const change = ops.reviewSuggestions(p, ids, decision, human, `via ${ai.name} on the researcher's instruction ("${researcher_instruction.slice(0, 300)}")`);
-        const n = ids.filter((x) => p.codings.some((k) => k.id === x && k.status === 'suggested')).length;
-        return { change, result: { [decision === 'accept' ? 'accepted' : 'rejected']: n }, action: 'review-via-assistant', log: `${n} suggestion(s) ${decision}ed through ${ai.name} on the researcher's instruction` };
-      }),
-    ),
+        const change = ops.reviewSuggestions(p, ids, decision, human, `via ${ai.name} on the researcher's instruction ("${researcher_instruction!.slice(0, 300)}")`);
+        return { change, result: { [decision === 'accept' ? 'accepted' : 'rejected']: n, recorded_as: `${human.name}'s decision, relayed through ${ai.name}` }, action: 'review-via-assistant', log: `${n} suggestion(s) ${decision}ed through ${ai.name} on the researcher's instruction` };
+      });
+    }),
+  );
+
+  server.registerTool(
+    'suggestion_history',
+    {
+      title: 'Suggestion history',
+      description: 'What happened to AI suggestions: accepted ones (still in the project, with who accepted them and when), and every accept, reject and withdraw decision from the audit log, with time and whether it was made in Qualsmith or relayed through an assistant.',
+      inputSchema: { project: projectArg },
+      annotations: { readOnlyHint: true },
+    },
+    wrap(({ project }: { project: string }) => {
+      const { p } = open(project);
+      const users = new Map(p.users.map((u) => [u.id, u]));
+      const docs = new Map(p.documents.map((x) => [x.id, x]));
+      const accepted = p.codings
+        .filter((k) => users.get(k.user)?.kind === 'ai' && k.status === 'confirmed')
+        .map((k) => {
+          const dd = docs.get(k.doc)!;
+          return { id: k.id, document: dd.name, paragraph: paragraphAt(paragraphs(dd.text), k.start), code: codePath(p, k.code), quote: dd.text.slice(k.start, k.end), suggested_by: users.get(k.user)?.name, accepted_by: k.reviewedBy ? users.get(k.reviewedBy)?.name : undefined, accepted_at: k.reviewedAt };
+        });
+      const decisions = p.log
+        .filter((l) => /^(accept|reject|withdraw)-suggestions$/.test(l.action))
+        .map((l) => ({ at: l.at, decision: l.action.split('-')[0], by: users.get(l.user)?.name, channel: l.detail.startsWith('in Qualsmith') ? 'in Qualsmith' : l.detail.startsWith('withdrawn') ? 'withdrawn by the assistant' : 'relayed through an assistant', detail: l.detail }));
+      return { accepted, decisions, open: p.codings.filter((k) => k.status === 'suggested').length };
+    }),
   );
 
   // ---------- queries ----------
@@ -519,6 +570,10 @@ export function createMcpServer(store: Store): McpServer {
           text: s.text,
           coders: s.coders,
           ...(s.status === 'suggested' ? { unreviewed_suggestion: true } : {}),
+          ...(() => {
+            const kk = p.codings.find((x) => x.id === s.coding);
+            return kk?.reviewedBy ? { accepted_by: p.users.find((u) => u.id === kk.reviewedBy)?.name } : {};
+          })(),
           ...(s.memo ? { memo: s.memo } : {}),
         })),
       };
@@ -538,9 +593,10 @@ export function createMcpServer(store: Store): McpServer {
       const { p } = open(a.project);
       const f = filterOf(p, a);
       const fr = A.frequencies(p, f);
+      const docsIn = A.docsMatching(p, f);
       const out: Record<string, unknown> = {
-        cases_total: p.cases.length,
-        documents_total: p.documents.length,
+        cases_total: p.cases.filter((c) => c.docs.some((d) => docsIn.has(d))).length,
+        documents_total: docsIn.size,
         codes: fr.map((x) => ({ code: x.path, segments: x.segments, documents: x.documents, cases: x.cases, segments_with_subcodes: x.segmentsWithChildren, cases_with_subcodes: x.casesWithChildren })),
       };
       if (a.by_attribute) {
@@ -554,6 +610,25 @@ export function createMcpServer(store: Store): McpServer {
         };
       }
       return out;
+    }),
+  );
+
+  server.registerTool(
+    'codes_by_case',
+    {
+      title: 'Codes by case',
+      description: 'For each case (participant): the codes coded in their documents and how many passages, including subcodes under their parents. Answers "which themes does each participant mention?".',
+      inputSchema: { project: projectArg, codes: z.array(z.string()).optional(), ...filterShape },
+      annotations: { readOnlyHint: true },
+    },
+    wrap((a: { project: string; codes?: string[] } & FilterArgs) => {
+      const { p } = open(a.project);
+      if (!p.cases.length) throw new UserError('This project has no cases yet. Create them with set_cases (usually one per participant).');
+      const m = A.matrix(p, a.codes?.map((c) => code(p, c).id), 'case', filterOf(p, a), true);
+      return m.cols.map((c, j) => ({
+        case: c.name,
+        codes: Object.fromEntries(m.rows.map((r, i) => [r.name, m.cells[i][j]]).filter(([, v]) => (v as number) > 0)),
+      }));
     }),
   );
 
@@ -592,7 +667,13 @@ export function createMcpServer(store: Store): McpServer {
       const ub = userRef(p, a.coder_b);
       const r = A.agreement(p, ua.id, ub.id, { codes: a.codes?.map((c) => code(p, c).id), docs: a.documents?.map((d) => doc(p, d).id) });
       const k = (x: number | null) => (x === null ? null : Number(x.toFixed(3)));
+      const docSet = new Set(r.docs);
+      const n = (u: string) => p.codings.filter((x) => x.user === u && x.status === 'confirmed' && docSet.has(x.doc)).length;
+      const warnings: string[] = [];
+      for (const u of [ua, ub]) if (!n(u.id)) warnings.push(`${u.name} has no codings in the compared documents, so the comparison is not meaningful. Choose documents both coders coded.`);
+      if ([ua, ub].some((u) => u.kind === 'ai')) warnings.push("An AI coder's suggestions count as its coding once accepted; they are not the researcher's own coding. For human-vs-AI agreement the researcher must code the same documents independently.");
       return {
+        ...(warnings.length ? { warnings } : {}),
         coder_a: ua.name,
         coder_b: ub.name,
         method: "Cohen's kappa on characters per code (NVivo coding comparison); pooled over documents. Overall: pooled kappa (mean observed and chance agreement over codes).",

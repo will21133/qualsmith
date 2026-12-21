@@ -74,11 +74,13 @@ test('two processes writing at the same time do not lose changes', async () => {
     for (let i = 0; i < 20; i++) s.update(${JSON.stringify(id)}, (p) => ({ change: ops.writeMemo(p, { target: { kind: 'project' }, text: 'child ' + i, user: ${JSON.stringify(user)} }).change, result: null }));
   `;
   const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: 'inherit' });
+  // Listen before the loop: the child may finish first
+  const exited = new Promise((r) => child.on('exit', r));
   for (let i = 0; i < 20; i++) {
     store.update(id, (q) => ({ change: ops.writeMemo(q, { target: { kind: 'project' }, text: `parent ${i}`, user }).change, result: null }));
     await new Promise((r) => setTimeout(r, 5));
   }
-  await new Promise((r) => child.on('exit', r));
+  await exited;
   const s2 = new Store(store.root);
   assert.equal(s2.read(id).memos.length, 40);
 });

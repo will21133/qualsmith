@@ -174,3 +174,54 @@ test('mistakes give useful errors', async () => {
   r = await call('export', { project: 'Thesis', kind: 'analysis-xlsx', coder_a: 'Ana' });
   assert.match(r.text, /both coder_a and coder_b/);
 });
+
+test('round 1 fixes: no silent merging, withdrawals are the assistant\'s, honest agreement, paragraphs in exports', async () => {
+  let r = await call('create_project', { name: 'Round1', researcher_name: 'Lena' });
+  r = await call('import_documents', { project: 'Round1', texts: [{ name: 'P01 Hana.docx', text: 'Interviewer: How is it?\nHana: My manager calls every Monday. It is the only time someone asks how I am.\nInterviewer: And home?\nHana: My desk is in the bedroom, so I never really leave work.' }] });
+  await call('create_codes', { project: 'Round1', codes: [{ name: 'Support' }, { name: 'Boundaries' }] });
+  r = await call('suggest_codings', { project: 'Round1', suggestions: [{ document: 'P01 Hana', quote: 'My manager calls every Monday.', code: 'Support', rationale: 'Regular check-in.' }] });
+  const first = r.data.results[0];
+  assert.equal(first.paragraph, 2);
+  assert.equal(first.matched, 'My manager calls every Monday.');
+  // An overlapping suggestion for the same code is refused, and the first one is unchanged
+  r = await call('suggest_codings', { project: 'Round1', suggestions: [{ document: 'P01 Hana', quote: 'every Monday. It is the only time someone asks how I am.', code: 'Support', rationale: 'Overlapping test.' }, { document: 'P01 Hana', quote: 'Monday', code: 'Boundaries', rationale: 'Short.' }] });
+  assert.equal(r.data.results[0].ok, false);
+  assert.match(r.data.results[0].error, /overlaps your suggestion/);
+  assert.ok(r.data.results[1].warnings[0].includes('Very short'));
+  let list = await call('list_suggestions', { project: 'Round1' });
+  assert.equal(list.data[0].quote, 'My manager calls every Monday.');
+  assert.equal(list.data[0].n, 1);
+  // Withdrawing your own needs no instruction and is not counted as the researcher's rejection
+  r = await call('review_suggestions', { project: 'Round1', ids: [list.data[1].id], decision: 'withdraw' });
+  assert.equal(r.data.withdrawn, 1);
+  r = await call('review_suggestions', { project: 'Round1', ids: [list.data[0].id], decision: 'accept' });
+  assert.ok(r.isError && /researcher_instruction/.test(r.text));
+  r = await call('review_suggestions', { project: 'Round1', ids: [list.data[0].id], decision: 'accept', researcher_instruction: 'Accept the Monday one' });
+  assert.equal(r.data.accepted, 1);
+  r = await call('ai_use_statement', { project: 'Round1' });
+  assert.match(r.text, /made 1 suggestions \(not counting 1 it withdrew itself\); the researcher accepted 1 and rejected 0/);
+  assert.match(r.text, /1 of these decisions were relayed/);
+  assert.match(r.text, /drafted 2 code/);
+  r = await call('suggestion_history', { project: 'Round1' });
+  assert.equal(r.data.accepted[0].accepted_by, 'Lena');
+  assert.deepEqual(r.data.decisions.map((d: any) => d.decision), ['withdraw', 'accept']);
+  // Agreement with a coder who has coded nothing says so
+  r = await call('coder_agreement', { project: 'Round1', coder_a: 'Lena', coder_b: 'AI assistant' });
+  assert.ok(r.data.warnings.some((w: string) => /Lena has no codings/.test(w)));
+  // The Word export uses the same paragraph numbers as read_document
+  r = await call('export', { project: 'Round1', kind: 'quotes-docx' });
+  const { ZipReader } = await import('../app/zip.ts');
+  const { readFileSync } = await import('node:fs');
+  const xml = new ZipReader(readFileSync(r.data.saved)).text('word/document.xml')!;
+  assert.match(xml, /P01 Hana\.docx, ¶2/);
+  // Names: close matches are suggested
+  r = await call('read_document', { project: 'Round1', document: 'Hana' });
+  assert.match(r.text, /Did you mean: P01 Hana\.docx/);
+  r = await call('read_document', { project: 'Round1', document: 'P01 Hana', from_paragraph: 50 });
+  assert.match(r.text, /has 4 paragraphs/);
+  r = await call('set_cases', { project: 'Round1', cases: [{ name: 'Hana', documents: ['P01 Hana'], attributes: { Gender: 'Female' } }] });
+  r = await call('codes_by_case', { project: 'Round1' });
+  assert.deepEqual(r.data, [{ case: 'Hana', codes: { Support: 1 } }]);
+  r = await call('code_frequencies', { project: 'Round1', attributes: { Gender: 'Male' } });
+  assert.equal(r.data.cases_total, 0);
+});

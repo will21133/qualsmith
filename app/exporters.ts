@@ -5,6 +5,7 @@ import { retrieve, frequencies, cooccurrence, matrix, agreement, kappaWord, type
 import { exportProject, exportCodebook } from '../core/refi.ts';
 import { aiStatement } from '../core/statement.ts';
 import { escapeXml } from '../core/xml.ts';
+import { paragraphs, paragraphAt } from '../core/paragraphs.ts';
 import { zip } from './zip.ts';
 
 type Lang = 'en' | 'zh';
@@ -168,7 +169,7 @@ const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' / ').trim();
 
 function where(p: Project, seg: { docName: string; caseName: string | null; start: number }, doc: string): string {
   const d = p.documents.find((x) => x.id === doc)!;
-  const para = d.text.slice(0, seg.start).split('\n').filter((x) => x.trim()).length + 1;
+  const para = paragraphAt(paragraphs(d.text, d), seg.start);
   return `${seg.caseName ? seg.caseName + ', ' : ''}${seg.docName}, ¶${para}`;
 }
 
@@ -182,7 +183,7 @@ export function quotes(p: Project, codes: string[] | undefined, f: Filter, lang:
       for (const s of retrieve(p, c, f, false)) {
         const cs = caseOfDoc(p, s.doc);
         const d = p.documents.find((x) => x.id === s.doc)!;
-        rows.push([s.codePath, s.text, s.docName, s.caseName ?? '', ...vars.map((v) => cs?.values[v.id] ?? ''), d.text.slice(0, s.start).split('\n').filter((x) => x.trim()).length + 1, s.coders.join(', '), s.memo, s.start, s.end]);
+        rows.push([s.codePath, s.text, s.docName, s.caseName ?? '', ...vars.map((v) => cs?.values[v.id] ?? ''), paragraphAt(paragraphs(d.text, d), s.start), s.coders.join(', '), s.memo, s.start, s.end]);
       }
     return writeXlsx([{ name: L(lang, 'Quotes', '引文'), rows, widths: [28, 80, 24, 14, ...vars.map(() => 14), 10, 16, 30, 10, 10] }]);
   }
@@ -246,7 +247,7 @@ export function analysisWorkbook(p: Project, lang: Lang, o: { coderA?: string; c
     const m = matrix(p, undefined, o.attribute);
     const v = p.variables.find((x) => x.id === o.attribute)!;
     sheets.push({
-      name: `${L(lang, 'Code x', '码×')}${v.name}`,
+      name: `${L(lang, 'Code × ', '码 × ')}${v.name}`,
       rows: [[L(lang, `Code (cases with the code / cases)`, '码（有此码的个案数 / 个案数）'), ...m.cols.map((c, j) => `${c.name} (n = ${m.colSize[j]})`)], ...m.rows.map((r, i) => [r.name, ...m.casesWith[i]])],
     });
   }

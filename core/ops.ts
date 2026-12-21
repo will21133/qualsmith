@@ -317,11 +317,19 @@ export function suggestCodings(
       if (occ < 1 || occ > hits.length) throw new UserError(`occurrence must be between 1 and ${hits.length}.`);
       const [start, end] = hits[occ - 1];
       const dup = cur.codings.find((k) => k.doc === d.id && k.code === c!.id && k.start === start && k.end === end && (k.user === ai.id || k.status === 'confirmed'));
-      if (dup) throw new UserError(dup.status === 'confirmed' ? `This passage is already coded "${c.name}".` : `This suggestion was already made.`);
-      const r = codeSpan(cur, { doc: d.id, start, end, code: c.id, user: ai.id, status: 'suggested', rationale: it.rationale });
-      cur = applyChange(cur, r.change).project;
-      change = mergeChanges(change, r.change);
-      results.push({ index, ok: true, id: r.coding.id, code: codePath(cur, c.id), document: d.name, start, end });
+      if (dup) throw new UserError(dup.status === 'confirmed' ? `This passage is already coded "${c.name}".` : `This suggestion was already made (id ${dup.id}).`);
+      // A suggestion never changes another one: overlapping suggestions of the same code are refused
+      const over = cur.codings.find((k) => k.doc === d.id && k.code === c!.id && k.user === ai.id && k.status === 'suggested' && k.start < end && k.end > start);
+      if (over)
+        throw new UserError(
+          `This overlaps your suggestion ${over.id} for "${codePath(cur, c.id)}" ("${d.text.slice(over.start, over.end).slice(0, 60)}…"). Withdraw that one first (review_suggestions with decision "withdraw") or quote a separate passage.`,
+        );
+      const [s0, e0] = trimSpan(d.text, start, end);
+      const coding: Coding = { id: newId(), doc: d.id, start: s0, end: e0, code: c.id, user: ai.id, created: now(), status: 'suggested', rationale: (it.rationale ?? '').slice(0, 4000) };
+      const ch: Change = { upsert: { codings: [coding] } };
+      cur = applyChange(cur, ch).project;
+      change = mergeChanges(change, ch);
+      results.push({ index, ok: true, id: coding.id, code: codePath(cur, c.id), document: d.name, start: s0, end: e0 });
     } catch (e) {
       results.push({ index, ok: false, error: (e as Error).message });
     }
@@ -330,14 +338,19 @@ export function suggestCodings(
 }
 
 /** Accept or reject suggestions. Accepted ones become confirmed codings (still credited to the AI coder). */
-export function reviewSuggestions(p: Project, ids: string[], decision: 'accept' | 'reject', reviewer: User, via: string): Change {
+/**
+ * Accept or reject suggestions (the researcher's decision), or withdraw them (the assistant taking back its own).
+ * `via` says how the decision was made ("in Qualsmith", or relayed by an assistant); it starts the log entry.
+ */
+export function reviewSuggestions(p: Project, ids: string[], decision: 'accept' | 'reject' | 'withdraw', reviewer: User, via: string): Change {
   const set = new Set(ids);
-  const sug = p.codings.filter((k) => set.has(k.id) && k.status === 'suggested');
-  if (!sug.length) throw new UserError('No open suggestions with these ids.', '没有这些编号的待处理建议。');
+  const sug = p.codings.filter((k) => set.has(k.id) && k.status === 'suggested' && (decision !== 'withdraw' || k.user === reviewer.id));
+  if (!sug.length) throw new UserError(decision === 'withdraw' ? 'None of these ids is an open suggestion of yours.' : 'No open suggestions with these ids.', '没有这些编号的待处理建议。');
   const t = now();
   const names = sug.map((k) => `${codePath(p, k.code)} @ ${p.documents.find((d) => d.id === k.doc)?.name} [${k.start}–${k.end}]`);
-  const log = [{ at: t, user: reviewer.id, action: decision === 'accept' ? 'accept-suggestions' : 'reject-suggestions', detail: `${via}: ${sug.length} — ${names.slice(0, 30).join('; ')}${names.length > 30 ? '; …' : ''}`.slice(0, 8000) }];
-  if (decision === 'reject') return { remove: { codings: sug.map((k) => k.id) }, log };
+  const action = decision === 'accept' ? 'accept-suggestions' : decision === 'reject' ? 'reject-suggestions' : 'withdraw-suggestions';
+  const log = [{ at: t, user: reviewer.id, action, detail: `${via}: ${sug.length} — ${names.slice(0, 30).join('; ')}${names.length > 30 ? '; …' : ''}`.slice(0, 8000) }];
+  if (decision !== 'accept') return { remove: { codings: sug.map((k) => k.id) }, log };
   return { upsert: { codings: sug.map((k) => ({ ...k, status: 'confirmed' as const, reviewedBy: reviewer.id, reviewedAt: t })) }, log };
 }
 
