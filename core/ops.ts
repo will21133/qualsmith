@@ -188,6 +188,16 @@ function joinOverlaps(list: Coding[]): { keep: Coding[]; drop: string[] } {
 // ---------- Coding ----------
 
 /** Snap a selection to whole characters and trim surrounding white space. */
+/** Widen a span so that it does not cut through a word. Scripts written without spaces are left alone. */
+export function wholeWords(text: string, start: number, end: number): [number, number] {
+  const w = (i: number) => i >= 0 && i < text.length && /[\p{L}\p{N}\p{M}'’]/u.test(text[i]) && !/[\u3040-\u30ff\u3400-\u9fff\u0e00-\u0e7f]/.test(text[i]);
+  let a = start;
+  let b = end;
+  if (b > a && w(a)) while (w(a - 1)) a--;
+  if (b > a && w(b - 1)) while (w(b)) b++;
+  return [a, b];
+}
+
 export function trimSpan(text: string, start: number, end: number): [number, number] {
   let s = Math.max(0, Math.min(start, end));
   let e = Math.min(text.length, Math.max(start, end));
@@ -393,8 +403,36 @@ export function addVariable(p: Project, name: string, type: Variable['type'] = '
   return { variable, change: { upsert: { variables: [variable] } } };
 }
 
+const words = (s: string) => s.toLowerCase().normalize('NFKC').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** Whether all words of the shorter name appear in the longer one ("Hana" in "P01 Hana"; not "Han"). */
+const nameWithin = (a: string, b: string) => {
+  const [x, y] = [words(a), words(b)].sort((m, n) => m.length - n.length);
+  // Chinese names are often written together with other words (小林访谈)
+  return x.length > 0 && x.every((w) => y.some((v) => v === w || (/^[\u3400-\u9fff]{2,}$/.test(w) && v.includes(w))));
+};
+
+/** The existing case a table row means: same name, or the only case whose name or document contains it. */
+function matchCase(p: Project, name: string): Case | undefined {
+  const same = p.cases.find((c) => c.name.toLowerCase() === name.toLowerCase());
+  if (same) return same;
+  const near = p.cases.filter((c) => nameWithin(c.name, name) || c.docs.some((d) => nameWithin(p.documents.find((x) => x.id === d)?.name.replace(/\.[a-z0-9]+$/i, '') ?? '', name)));
+  return near.length === 1 ? near[0] : undefined;
+}
+
+export interface TableImport {
+  change: Change;
+  /** Rows added to a case that existed: [name in the table, name of the case] */
+  matched: [string, string][];
+  /** New cases, and which of them have no document */
+  created: string[];
+  withoutDocument: string[];
+}
+
 /** Attribute table rows (first column = case name) → cases and attributes. Documents are matched by name when a case has none. */
-export function casesFromTable(p: Project, header: string[], rows: string[][]): Change {
+export function casesFromTable(p: Project, header: string[], rows: string[][]): TableImport {
+  const matched: [string, string][] = [];
+  const created: string[] = [];
+  const withoutDocument: string[] = [];
   let cur = p;
   let change: Change = {};
   const vars: string[] = [];
@@ -412,9 +450,15 @@ export function casesFromTable(p: Project, header: string[], rows: string[][]): 
       const x = String(row[i + 1] ?? '').trim();
       if (x) values[v] = x;
     });
-    const existing = cur.cases.find((c) => c.name.toLowerCase() === name.toLowerCase());
-    const docs = existing?.docs.length ? existing.docs : cur.documents.filter((d) => d.name.replace(/\.[a-z0-9]+$/i, '').toLowerCase().startsWith(name.toLowerCase())).filter((d) => !cur.cases.some((c) => c.docs.includes(d.id))).map((d) => d.id);
-    const r = upsertCase(cur, { name, values, docs });
+    const existing = matchCase(cur, name);
+    const free = cur.documents.filter((d) => !cur.cases.some((c) => c.docs.includes(d.id)));
+    const docs = existing?.docs.length ? existing.docs : free.filter((d) => nameWithin(d.name.replace(/\.[a-z0-9]+$/i, ''), name)).map((d) => d.id);
+    const r = upsertCase(cur, { id: existing?.id, name: existing?.name ?? name, values, docs });
+    if (existing) matched.push([name, existing.name]);
+    else {
+      created.push(name);
+      if (!docs.length) withoutDocument.push(name);
+    }
     cur = applyChange(cur, r.change).project;
     change = mergeChanges(change, r.change);
   }
@@ -426,7 +470,7 @@ export function casesFromTable(p: Project, header: string[], rows: string[][]): 
       if (vv.type !== 'number') change = mergeChanges(change, { upsert: { variables: [{ ...vv, type: 'number' }] } });
     }
   }
-  return change;
+  return { change, matched, created, withoutDocument };
 }
 
 // ---------- Memos ----------

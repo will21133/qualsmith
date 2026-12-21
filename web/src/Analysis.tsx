@@ -1,7 +1,7 @@
 // Queries: retrieve segments by code, frequencies, code × case/attribute matrix, co-occurrence,
 // inter-coder agreement, word frequency.
-import { Fragment, useMemo, useState } from 'react';
-import { Download, Sparkles, Info } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Sparkles, Info, X } from 'lucide-react';
 import { codePath, codeTree } from '../../core/model.ts';
 import * as A from '../../core/analysis.ts';
 import { paragraphs, paragraphAt } from '../../core/paragraphs.ts';
@@ -11,15 +11,29 @@ import { Segmented } from './ui.tsx';
 
 type Sub = 'retrieve' | 'freq' | 'matrix' | 'cooc' | 'agree' | 'words';
 
+interface Preset {
+  attr?: string;
+  value?: string;
+  /** Only this case */
+  kase?: string;
+}
+
 export function Analysis() {
-  const { code } = useCtx();
+  const { code, setCode } = useCtx();
   const [sub, setSub] = useState<Sub>(code ? 'retrieve' : 'freq');
+  const [preset, setPreset] = useState<Preset>({});
+  // A cell of a table opens the passages behind its number
+  const openCell = (codeId: string, x: Preset) => {
+    setCode(codeId);
+    setPreset(x);
+    setSub('retrieve');
+  };
   return (
     <div className="analysis">
       <div className="sub-tabs">
         <Segmented
           value={sub}
-          onChange={setSub}
+          onChange={(v) => (setPreset({}), setSub(v))}
           options={[
             { value: 'retrieve', label: t('subRetrieve') },
             { value: 'freq', label: t('subFreq') },
@@ -31,9 +45,9 @@ export function Analysis() {
         />
       </div>
       <div className="analysis-body">
-        {sub === 'retrieve' && <Retrieve />}
+        {sub === 'retrieve' && <Retrieve preset={preset} />}
         {sub === 'freq' && <Frequencies />}
-        {sub === 'matrix' && <MatrixView />}
+        {sub === 'matrix' && <MatrixView onOpen={openCell} />}
         {sub === 'cooc' && <Cooc />}
         {sub === 'agree' && <Agreement />}
         {sub === 'words' && <Words />}
@@ -43,15 +57,25 @@ export function Analysis() {
 }
 
 /** Filters by attribute values and coder, shared by several queries. */
-function useFilter() {
+function useFilter(preset: Preset = {}) {
   const { p } = useCtx();
-  const [attr, setAttr] = useState<string>('');
-  const [value, setValue] = useState<string>('');
+  const [attr, setAttr] = useState<string>(preset.attr ?? '');
+  const [value, setValue] = useState<string>(preset.value ?? '');
+  const [kase, setKase] = useState<string>(preset.kase ?? '');
   const [coder, setCoder] = useState<string>('');
-  const filter: A.Filter = { ...(attr && value ? { attributes: { [attr]: [value] } } : {}), ...(coder ? { users: [coder] } : {}) };
+  const only = p.cases.find((c) => c.id === kase);
+  const filter: A.Filter = { ...(only ? { docs: only.docs } : {}), ...(attr && value ? { attributes: { [attr]: [value] } } : {}), ...(coder ? { users: [coder] } : {}) };
   const values = attr ? [...new Set(p.cases.map((c) => c.values[attr] ?? ''))].filter(Boolean).sort() : [];
   const ui = (
     <div className="filters">
+      {only && (
+        <span className="chip">
+          {only.name}
+          <button type="button" aria-label={t('remove')} onClick={() => setKase('')}>
+            <X size={10} />
+          </button>
+        </span>
+      )}
       {p.variables.length > 0 && (
         <>
           <select className="select" value={attr} onChange={(e) => (setAttr(e.target.value), setValue(''))} aria-label={t('filterAttribute')}>
@@ -105,10 +129,10 @@ function CodeSelect({ value, onChange, allowEmpty }: { value: string; onChange: 
   );
 }
 
-function Retrieve() {
+function Retrieve({ preset }: { preset: Preset }) {
   const { p, code, setCode, openDoc, exportFile } = useCtx();
   const [withKids, setWithKids] = useState(true);
-  const { filter, ui } = useFilter();
+  const { filter, ui } = useFilter(preset);
   const cid = code ?? codeTree(p)[0]?.code.id ?? '';
   const segs = useMemo(() => (cid ? A.retrieve(p, cid, filter, withKids, 160) : []), [p, cid, filter, withKids]);
   const c = p.codes.find((x) => x.id === cid);
@@ -124,10 +148,10 @@ function Retrieve() {
         </label>
         {ui}
         <span className="spacer" />
-        <button type="button" className="btn small" onClick={() => exportFile('quotes-docx', { codes: [cid], filter })}>
+        <button type="button" className="btn small" onClick={() => exportFile('quotes-docx', { codes: [cid], filter, subcodes: withKids })}>
           <Download size={13} /> Word
         </button>
-        <button type="button" className="btn small" onClick={() => exportFile('quotes-xlsx', { codes: [cid], filter })}>
+        <button type="button" className="btn small" onClick={() => exportFile('quotes-xlsx', { codes: [cid], filter, subcodes: withKids })}>
           <Download size={13} /> Excel
         </button>
       </div>
@@ -246,7 +270,7 @@ function Frequencies() {
   );
 }
 
-function MatrixView() {
+function MatrixView({ onOpen }: { onOpen: (code: string, x: Preset) => void }) {
   const { p, setCode, exportFile } = useCtx();
   const [by, setBy] = useState<string>(p.variables[0]?.id ?? 'case');
   const [unit, setUnit] = useState<'cases' | 'segments'>('cases');
@@ -320,8 +344,14 @@ function MatrixView() {
                     </button>
                   </td>
                   {(by === 'case' ? m.cells : cells)[i].map((v, j) => (
-                    <td key={j} className="num heat" style={{ background: v ? `rgba(31, 95, 191, ${0.08 + (0.5 * v) / max})` : undefined }}>
-                      {v || ''}
+                    <td key={j} className="num heat" style={{ background: v ? `rgba(43, 107, 90, ${0.08 + (0.5 * v) / max})` : undefined }}>
+                      {v ? (
+                        <button type="button" className="link-plain" title={t('showSegments')} onClick={() => onOpen(r.id, by === 'case' ? { kase: m.cols[j].id } : { attr: by, value: m.cols[j].name })}>
+                          {v}
+                        </button>
+                      ) : (
+                        ''
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -335,7 +365,7 @@ function MatrixView() {
 }
 
 function Cooc() {
-  const { p } = useCtx();
+  const { p, exportFile } = useCtx();
   const { filter, ui } = useFilter();
   const used = useMemo(() => new Set(A.codingsMatching(p, filter).map((k) => k.code)), [p, filter]);
   const ids = codeTree(p).map((x) => x.code.id).filter((c) => used.has(c)).slice(0, 30);
@@ -346,6 +376,10 @@ function Cooc() {
     <div>
       <div className="query-bar">
         {ui}
+        <span className="spacer" />
+        <button type="button" className="btn small" onClick={() => exportFile('analysis-xlsx')}>
+          <Download size={13} /> Excel
+        </button>
       </div>
       <p className="muted small">{t('coocNote')}</p>
       <div className="table-wrap">
@@ -368,7 +402,7 @@ function Cooc() {
                   {p.codes.find((x) => x.id === c)!.name}
                 </td>
                 {co.cells[i].map((v, j) => (
-                  <td key={j} className={`num heat${i === j ? ' diag' : ''}`} style={{ background: i !== j && v ? `rgba(31, 95, 191, ${0.08 + (0.55 * v) / max})` : undefined }} title={i === j ? t('coocDiag') : t('coocCell', { a: co.names[i], b: co.names[j], n: v, d: co.docs[i][j] })}>
+                  <td key={j} className={`num heat${i === j ? ' diag' : ''}`} style={{ background: i !== j && v ? `rgba(43, 107, 90, ${0.08 + (0.55 * v) / max})` : undefined }} title={i === j ? t('coocDiag') : t('coocCell', { a: co.names[i], b: co.names[j], n: v, d: co.docs[i][j] })}>
                     {v || ''}
                   </td>
                 ))}
@@ -388,6 +422,14 @@ function Agreement() {
   const [b, setB] = useState(coders[1]?.id ?? '');
   const [docs, setDocs] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  const pick = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const f = (e: MouseEvent) => {
+      if (pick.current && !pick.current.contains(e.target as Node)) pick.current.open = false;
+    };
+    window.addEventListener('mousedown', f);
+    return () => window.removeEventListener('mousedown', f);
+  }, []);
   const r = useMemo(() => {
     if (!a || !b || a === b) return null;
     try {
@@ -431,8 +473,11 @@ function Agreement() {
             ))}
           </select>
         </label>
-        <details className="doc-pick">
-          <summary>{docs.length ? t('nDocsChosen', { n: docs.length }) : t('allDocs')}</summary>
+        <details
+          className="doc-pick"
+          ref={pick}
+        >
+          <summary>{docs.length ? t('nDocsChosen', { n: docs.length }) : r && r.docs.length < p.documents.length ? t('bothCoded', { n: r.docs.length }) : t('allDocs')}</summary>
           <div className="doc-pick-list">
             {p.documents.map((d) => (
               <label key={d.id} className="check small">
@@ -443,11 +488,16 @@ function Agreement() {
           </div>
         </details>
         <span className="spacer" />
-        <button type="button" className="btn small" disabled={!r} onClick={() => exportFile('analysis-xlsx', { coderA: a, coderB: b })}>
+        <button type="button" className="btn small" disabled={!r} onClick={() => exportFile('analysis-xlsx', { coderA: a, coderB: b, docs })}>
           <Download size={13} /> Excel
         </button>
       </div>
       {a === b && <p className="error">{t('chooseTwoCoders')}</p>}
+      {r && r.leftOut.length > 0 && (
+        <p className="muted small">
+          <Info size={12} /> {t('leftOutNote', { names: r.leftOut.map((d) => p.documents.find((x) => x.id === d)?.name).join(', ') })}
+        </p>
+      )}
       {r && (
         <>
           <div className="kappa-overall">
@@ -532,11 +582,13 @@ function Agreement() {
 }
 
 function Words() {
-  const { p } = useCtx();
+  const { p, exportFile } = useCtx();
+  const [without, setWithout] = useState('');
+  const who = useMemo(() => A.speakers(p).slice(0, 12), [p]);
   const [cid, setCid] = useState('');
   const [min, setMin] = useState(2);
   const [speakers, setSpeakers] = useState(false);
-  const words = useMemo(() => A.wordFrequency(p, { code: cid || undefined, minLength: min, top: 80, speakers }), [p, cid, min, speakers]);
+  const words = useMemo(() => A.wordFrequency(p, { code: cid || undefined, minLength: min, top: 80, speakers, withoutSpeaker: without || undefined }), [p, cid, min, speakers, without]);
   const max = Math.max(1, ...words.map((w) => w.count));
   return (
     <div>
@@ -556,6 +608,20 @@ function Words() {
           <input type="checkbox" checked={speakers} onChange={(e) => setSpeakers(e.target.checked)} />
           {t('countSpeakers')}
         </label>
+        {who.length > 0 && (
+          <select className="select" value={without} onChange={(e) => setWithout(e.target.value)} aria-label={t('everyone')}>
+            <option value="">{t('everyone')}</option>
+            {who.map((x) => (
+              <option key={x.name} value={x.name}>
+                {t('leaveOutSpeaker', { name: x.name })}
+              </option>
+            ))}
+          </select>
+        )}
+        <span className="spacer" />
+        <button type="button" className="btn small" onClick={() => exportFile('words-xlsx', { ...(cid ? { codes: [cid] } : {}), ...(without ? { withoutSpeaker: without } : {}) })}>
+          <Download size={13} /> Excel
+        </button>
       </div>
       <p className="muted small">{t('wordsNote')}</p>
       {words.length === 0 ? (

@@ -671,6 +671,7 @@ export function createMcpServer(store: Store): McpServer {
       const n = (u: string) => p.codings.filter((x) => x.user === u && x.status === 'confirmed' && docSet.has(x.doc)).length;
       const warnings: string[] = [];
       for (const u of [ua, ub]) if (!n(u.id)) warnings.push(`${u.name} has no codings in the compared documents, so the comparison is not meaningful. Choose documents both coders coded.`);
+      if (r.leftOut.length) warnings.push(`Only documents both coders coded are compared; left out: ${r.leftOut.map((d) => p.documents.find((x) => x.id === d)!.name).join(', ')}. Name documents to compare others.`);
       if ([ua, ub].some((u) => u.kind === 'ai')) warnings.push("An AI coder's suggestions count as its coding once accepted; they are not the researcher's own coding. For human-vs-AI agreement the researcher must code the same documents independently.");
       return {
         ...(warnings.length ? { warnings } : {}),
@@ -696,12 +697,13 @@ export function createMcpServer(store: Store): McpServer {
     {
       title: 'Word frequency',
       description: 'Most frequent words (common words left out; Chinese is split into words), in all documents, some documents, or only text coded with a code.',
-      inputSchema: { project: projectArg, documents: z.array(z.string()).optional(), code: z.string().optional(), top: z.number().int().min(1).max(500).optional(), min_length: z.number().int().min(1).max(20).optional() },
+      inputSchema: { project: projectArg, documents: z.array(z.string()).optional(), code: z.string().optional(), without_speaker: z.string().optional().describe('Leave out this speaker\'s turns, e.g. "Interviewer"'), top: z.number().int().min(1).max(500).optional(), min_length: z.number().int().min(1).max(20).optional() },
       annotations: { readOnlyHint: true },
     },
-    wrap((a: { project: string; documents?: string[]; code?: string; top?: number; min_length?: number }) => {
+    wrap((a: { project: string; documents?: string[]; code?: string; without_speaker?: string; top?: number; min_length?: number }) => {
       const { p } = open(a.project);
-      return A.wordFrequency(p, { docs: a.documents?.map((d) => doc(p, d).id), code: a.code ? code(p, a.code).id : undefined, top: a.top ?? 50, minLength: a.min_length });
+      if (a.without_speaker && !A.speakers(p).some((x) => x.name === a.without_speaker)) throw new UserError(`No speaker label "${a.without_speaker}". Labels found: ${A.speakers(p).map((x) => x.name).join(', ') || 'none'}.`);
+      return A.wordFrequency(p, { docs: a.documents?.map((d) => doc(p, d).id), code: a.code ? code(p, a.code).id : undefined, top: a.top ?? 50, minLength: a.min_length, withoutSpeaker: a.without_speaker });
     }),
   );
 

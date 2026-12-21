@@ -320,6 +320,8 @@ export interface Agreement {
   coderA: string;
   coderB: string;
   docs: string[];
+  /** Documents left out because only one of the two coded them (when no documents were named) */
+  leftOut: string[];
   perCode: {
     code: string;
     path: string;
@@ -336,7 +338,11 @@ export interface Agreement {
 export function agreement(p: Project, coderA: string, coderB: string, o: { codes?: string[]; docs?: string[]; suggestions?: boolean } = {}): Agreement {
   if (coderA === coderB) throw new UserError('Choose two different coders.', '请选择两位不同的编码者。');
   for (const u of [coderA, coderB]) if (!p.users.some((x) => x.id === u)) throw new UserError('Coder not found.', '找不到这位编码者。');
-  const docs = o.docs?.length ? p.documents.filter((d) => o.docs!.includes(d.id)) : p.documents;
+  // By default, only documents both people coded: comparing a document one of them never opened says nothing about agreement
+  const codedBy = (u: string, d: string) => p.codings.some((k) => k.user === u && k.doc === d && (o.suggestions || k.status === 'confirmed'));
+  const both = p.documents.filter((d) => codedBy(coderA, d.id) && codedBy(coderB, d.id));
+  const docs = o.docs?.length ? p.documents.filter((d) => o.docs!.includes(d.id)) : both.length ? both : p.documents;
+  const leftOut = o.docs?.length || !both.length ? [] : p.documents.filter((d) => !both.includes(d) && (codedBy(coderA, d.id) || codedBy(coderB, d.id))).map((d) => d.id);
   const docSet = new Set(docs.map((d) => d.id));
   const pick = (u: string) => p.codings.filter((k) => k.user === u && docSet.has(k.doc) && (o.suggestions || k.status === 'confirmed'));
   const ka = pick(coderA);
@@ -379,7 +385,7 @@ export function agreement(p: Project, coderA: string, coderB: string, o: { codes
   }
   const n = perCode.length;
   const overall = n ? { agreement: po / n, kappa: 1 - pe / n > 1e-12 ? (po / n - pe / n) / (1 - pe / n) : null, codes: n } : { agreement: 1, kappa: null, codes: 0 };
-  return { coderA, coderB, docs: docs.map((d) => d.id), perCode, overall };
+  return { coderA, coderB, docs: docs.map((d) => d.id), leftOut, perCode, overall };
 }
 
 /** Landis & Koch (1977) words for a kappa. */
@@ -416,19 +422,44 @@ export interface WordCount {
 /** Speaker labels at the start of a line in a transcript ("Interviewer:", "P3:", "小林："). */
 const SPEAKER = /^[ \t]*[^\n:：]{1,24}[:：][ \t]*/gm;
 
-export function wordFrequency(p: Project, o: { docs?: string[]; code?: string; minLength?: number; top?: number; stopwords?: boolean; speakers?: boolean } = {}): WordCount[] {
+/** Speaker labels at the start of paragraphs ("Interviewer:"), with the number of turns; labels used once are ignored. */
+export function speakers(p: Project): { name: string; turns: number }[] {
+  const n = new Map<string, number>();
+  for (const d of p.documents) for (const m of d.text.matchAll(SPEAKER)) {
+    const k = m[0].replace(/[:：]\s*$/, '').trim();
+    n.set(k, (n.get(k) ?? 0) + 1);
+  }
+  return [...n].filter(([, c]) => c > 1).map(([name, turns]) => ({ name, turns })).sort((a, b) => b.turns - a.turns);
+}
+
+/** The same text with one speaker's turns (up to the next label) blanked, so that positions stay the same. */
+function withoutSpeaker(text: string, who: string, known: Set<string>): string {
+  let out = '';
+  let skip = false;
+  for (const line of text.split(/(?<=\n)/)) {
+    const m = line.match(/^[ \t]*([^\n:：]{1,24})[:：]/);
+    if (m && known.has(m[1].trim())) skip = m[1].trim() === who;
+    out += skip ? line.replace(/[^\n]/g, ' ') : line;
+  }
+  return out;
+}
+
+export function wordFrequency(p: Project, o: { withoutSpeaker?: string; docs?: string[]; code?: string; minLength?: number; top?: number; stopwords?: boolean; speakers?: boolean } = {}): WordCount[] {
   const minLength = o.minLength ?? 2;
   const top = o.top ?? 100;
   const useStop = o.stopwords !== false;
   const counts = new Map<string, { count: number; docs: Set<string> }>();
   const docs = o.docs?.length ? p.documents.filter((d) => o.docs!.includes(d.id)) : p.documents;
   const codeSet = o.code ? descendants(p, o.code) : null;
+  const known = new Set(o.withoutSpeaker ? speakers(p).map((x) => x.name) : []);
+  if (o.withoutSpeaker) known.add(o.withoutSpeaker);
   for (const d of docs) {
+    const full = o.withoutSpeaker ? withoutSpeaker(d.text, o.withoutSpeaker, known) : d.text;
     let texts: string[];
     if (codeSet) {
       const spans = union(p.codings.filter((k) => k.doc === d.id && codeSet.has(k.code) && k.status === 'confirmed').map((k) => [k.start, k.end] as [number, number]));
-      texts = spans.map(([a, b]) => d.text.slice(a, b));
-    } else texts = [d.text];
+      texts = spans.map(([a, b]) => full.slice(a, b));
+    } else texts = [full];
     // Leave out speaker labels unless asked (they would top the list)
     if (!o.speakers) texts = texts.map((t) => t.replace(SPEAKER, (m) => ' '.repeat(m.length)));
     for (const t of texts) {

@@ -182,7 +182,7 @@ export function exampleProject(lang: 'en' | 'zh'): Project {
     const c = p.codes.find((x) => (code.includes('›') ? x.name === code.split('›')[1].trim() : x.name === code))!;
     step(ops.codeSpan(p, { doc: d.id, start: s, end: e, code: c.id, user: me }).change);
   }
-  step(ops.casesFromTable(p, X.attributes, X.cases));
+  step(ops.casesFromTable(p, X.attributes, X.cases).change);
   // Cases hold the documents with their name
   for (const c of p.cases) {
     const d = p.documents.find((x) => x.name.includes(c.name));

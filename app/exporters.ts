@@ -1,7 +1,7 @@
 // Files for the researcher: quotes by code and the codebook (Word, Excel), analysis tables (Excel),
 // the whole project (REFI-QDA .qdpx) and the codebook alone (.qdc), and a statement of AI use.
-import { codePath, codeTree, caseOfDoc, APP_VERSION, type Project } from '../core/model.ts';
-import { retrieve, frequencies, cooccurrence, matrix, agreement, kappaWord, type Filter } from '../core/analysis.ts';
+import { codePath, codeTree, caseOfDoc, descendants, APP_VERSION, type Project } from '../core/model.ts';
+import { retrieve, frequencies, cooccurrence, matrix, agreement, kappaWord, wordFrequency, type Filter } from '../core/analysis.ts';
 import { exportProject, exportCodebook } from '../core/refi.ts';
 import { aiStatement } from '../core/statement.ts';
 import { escapeXml } from '../core/xml.ts';
@@ -174,8 +174,10 @@ function where(p: Project, seg: { docName: string; caseName: string | null; star
 }
 
 /** Quotes for each code (and its subcodes), as Word blocks or Excel rows. */
-export function quotes(p: Project, codes: string[] | undefined, f: Filter, lang: Lang, fmt: 'docx' | 'xlsx'): Buffer {
-  const list = (codes?.length ? codes : codeTree(p).map((x) => x.code.id)).filter((c) => p.codes.some((x) => x.id === c));
+export function quotes(p: Project, codes: string[] | undefined, f: Filter, lang: Lang, fmt: 'docx' | 'xlsx', subcodes = true): Buffer {
+  // Named codes come with their subcodes unless asked otherwise, in codebook order
+  const want = codes?.length ? new Set(codes.flatMap((c) => (subcodes ? [...descendants(p, c)] : [c]))) : null;
+  const list = codeTree(p).map((x) => x.code.id).filter((c) => !want || want.has(c));
   const vars = p.variables;
   if (fmt === 'xlsx') {
     const rows: CellValue[][] = [[L(lang, 'Code', '码'), L(lang, 'Quote', '引文'), L(lang, 'Document', '文档'), L(lang, 'Case', '个案'), ...vars.map((v) => v.name), L(lang, 'Paragraph', '段落'), L(lang, 'Coder', '编码者'), L(lang, 'Memo', '备忘'), L(lang, 'Start', '起始位置'), L(lang, 'End', '结束位置')]];
@@ -229,7 +231,7 @@ export function codebook(p: Project, lang: Lang, fmt: 'docx' | 'xlsx' | 'qdc'): 
 }
 
 /** Analysis tables in one workbook: frequencies, co-occurrence, code × case, and (if there are two coders) agreement. */
-export function analysisWorkbook(p: Project, lang: Lang, o: { coderA?: string; coderB?: string; attribute?: string } = {}): Buffer {
+export function analysisWorkbook(p: Project, lang: Lang, o: { coderA?: string; coderB?: string; docs?: string[]; attribute?: string } = {}): Buffer {
   const sheets: Sheet[] = [];
   const fr = frequencies(p);
   sheets.push({
@@ -252,7 +254,7 @@ export function analysisWorkbook(p: Project, lang: Lang, o: { coderA?: string; c
     });
   }
   if (o.coderA && o.coderB) {
-    const a = agreement(p, o.coderA, o.coderB);
+    const a = agreement(p, o.coderA, o.coderB, { docs: o.docs });
     const name = (u: string) => p.users.find((x) => x.id === u)?.name ?? '?';
     sheets.push({
       name: L(lang, 'Agreement', '一致性'),
@@ -281,21 +283,21 @@ export function auditCsv(p: Project): string {
 
 // ---------- One entry point for the interface and the MCP server ----------
 
-export type ExportKind = 'quotes-docx' | 'quotes-xlsx' | 'codebook-docx' | 'codebook-xlsx' | 'codebook-qdc' | 'analysis-xlsx' | 'qdpx' | 'ai-statement' | 'audit-csv' | 'project';
-export const EXPORT_KINDS: ExportKind[] = ['quotes-docx', 'quotes-xlsx', 'codebook-docx', 'codebook-xlsx', 'codebook-qdc', 'analysis-xlsx', 'qdpx', 'ai-statement', 'audit-csv', 'project'];
+export type ExportKind = 'words-xlsx' | 'quotes-docx' | 'quotes-xlsx' | 'codebook-docx' | 'codebook-xlsx' | 'codebook-qdc' | 'analysis-xlsx' | 'qdpx' | 'ai-statement' | 'audit-csv' | 'project';
+export const EXPORT_KINDS: ExportKind[] = ['words-xlsx', 'quotes-docx', 'quotes-xlsx', 'codebook-docx', 'codebook-xlsx', 'codebook-qdc', 'analysis-xlsx', 'qdpx', 'ai-statement', 'audit-csv', 'project'];
 
 export function makeExport(
   p: Project,
   kind: ExportKind,
-  o: { lang?: Lang; codes?: string[]; filter?: Filter; coderA?: string; coderB?: string; attribute?: string } = {},
+  o: { lang?: Lang; codes?: string[]; filter?: Filter; coderA?: string; coderB?: string; docs?: string[]; attribute?: string; subcodes?: boolean; withoutSpeaker?: string } = {},
 ): { fileName: string; data: Buffer | string; report?: string[] } {
   const lang = o.lang ?? 'en';
   const base = p.name;
   switch (kind) {
     case 'quotes-docx':
-      return { fileName: `${base} ${L(lang, 'quotes', '引文')}.docx`, data: quotes(p, o.codes, o.filter ?? {}, lang, 'docx') };
+      return { fileName: `${base} ${L(lang, 'quotes', '引文')}.docx`, data: quotes(p, o.codes, o.filter ?? {}, lang, 'docx', o.subcodes !== false) };
     case 'quotes-xlsx':
-      return { fileName: `${base} ${L(lang, 'quotes', '引文')}.xlsx`, data: quotes(p, o.codes, o.filter ?? {}, lang, 'xlsx') };
+      return { fileName: `${base} ${L(lang, 'quotes', '引文')}.xlsx`, data: quotes(p, o.codes, o.filter ?? {}, lang, 'xlsx', o.subcodes !== false) };
     case 'codebook-docx':
       return { fileName: `${base} ${L(lang, 'codebook', '码本')}.docx`, data: codebook(p, lang, 'docx') };
     case 'codebook-xlsx':
@@ -304,6 +306,10 @@ export function makeExport(
       return { fileName: `${base} ${L(lang, 'codebook', '码本')}.qdc`, data: codebook(p, lang, 'qdc') };
     case 'analysis-xlsx':
       return { fileName: `${base} ${L(lang, 'analysis', '分析')}.xlsx`, data: analysisWorkbook(p, lang, o) };
+    case 'words-xlsx': {
+      const w = wordFrequency(p, { code: o.codes?.[0], withoutSpeaker: o.withoutSpeaker, top: 1000 });
+      return { fileName: `${base} ${L(lang, 'word frequency', '词频')}.xlsx`, data: writeXlsx([{ name: L(lang, 'Words', '词频'), rows: [[L(lang, 'Word', '词'), L(lang, 'Count', '次数'), L(lang, 'Documents', '文档数')], ...w.map((x) => [x.word, x.count, x.docs])], widths: [28, 10, 12] }]) };
+    }
     case 'qdpx': {
       const r = qdpx(p);
       return { fileName: `${base}.qdpx`, data: r.data, report: r.report };

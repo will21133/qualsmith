@@ -93,8 +93,8 @@ The suggestions appear in Qualsmith, where you accept or reject each one. The as
 | `list_projects`, `create_project`, `project_overview` | Projects, and whether AI access is on |
 | `import_documents`, `list_documents`, `read_document`, `search_text` | Documents as numbered paragraphs, with their codings |
 | `list_codes`, `create_codes`, `update_code` | The codebook with definitions and counts |
-| `suggest_codings`, `list_suggestions`, `review_suggestions` | Suggestions with exact quotes and reasons, for the researcher to review |
-| `get_coded_segments`, `code_frequencies`, `co_occurrence`, `coder_agreement`, `word_frequency` | Queries: coded passages with document, case and paragraph; counts by case and attribute; kappa |
+| `suggest_codings`, `list_suggestions`, `review_suggestions`, `suggestion_history` | Suggestions with exact quotes and reasons, for the researcher to review; what happened to each |
+| `get_coded_segments`, `code_frequencies`, `codes_by_case`, `co_occurrence`, `coder_agreement`, `word_frequency` | Queries: coded passages with document, case and paragraph; counts by case and attribute; kappa |
 | `write_memo`, `list_memos`, `set_cases` | Memos, cases and attributes |
 | `export`, `ai_use_statement` | Word, Excel and REFI-QDA files; a draft statement of AI use |
 

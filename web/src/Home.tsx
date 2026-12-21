@@ -2,14 +2,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { FolderOpen, Plus, FileUp, Sparkles, MoreHorizontal, BookOpen, Languages } from 'lucide-react';
 import { api, fileBase64, type ProjectInfo } from './api.ts';
-import { t, errText, getLang, setLang, useLang } from './i18n.ts';
+import { t, errText, getLang, setLang, useLang, fmtDate } from './i18n.ts';
 import { Confirm, Menu, Modal, toast } from './ui.tsx';
 import { AIDialog, Logo } from './dialogs.tsx';
+import { newId } from '../../core/model.ts';
+import { setCurrentCoder } from './state.ts';
 
 export function Home({ onOpen }: { onOpen: (id: string) => void }) {
   useLang();
   const [list, setList] = useState<ProjectInfo[] | null>(null);
-  const [dialog, setDialog] = useState<null | 'new' | 'ai' | { del: ProjectInfo } | { report: string[]; id: string }>(null);
+  const [dialog, setDialog] = useState<null | 'new' | 'ai' | { del: ProjectInfo } | { report: string[]; id: string } | { who: string }>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const refresh = () => api.list().then(setList, (e) => toast(errText(e), 'error'));
   useEffect(() => {
@@ -20,13 +22,12 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
     try {
       const r = await api.importProject({ name: f.name, data: await fileBase64(f), coder: t('me') });
       if (r.report.length) setDialog({ report: r.report, id: r.id });
-      else onOpen(r.id);
+      else setDialog({ who: r.id });
     } catch (e) {
       toast(errText(e), 'error');
     }
   };
 
-  const fmtDate = (ms: number) => new Date(ms).toLocaleString(getLang() === 'zh' ? 'zh-CN' : undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
   return (
     <div
@@ -102,7 +103,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
                       {p.suggestions > 0 && <span className="badge ai">{t('countSuggestions', { n: p.suggestions })}</span>}
                     </span>
                     <span className="project-date">
-                      {fmtDate(p.modified)}
+                      {fmtDate(p.modified, true)}
                       {p.aiAccess && (
                         <span className="ai-on" title={t('aiAccessOn')}>
                           <Sparkles size={11} /> AI
@@ -132,6 +133,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
         </section>
       </main>
       {dialog === 'new' && <NewProjectDialog onClose={() => setDialog(null)} onCreated={onOpen} />}
+      {dialog && typeof dialog === 'object' && 'who' in dialog && <WhoDialog id={dialog.who} onDone={() => onOpen(dialog.who)} />}
       {dialog === 'ai' && <AIDialog onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === 'object' && 'del' in dialog && (
         <Confirm
@@ -145,9 +147,9 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
       {dialog && typeof dialog === 'object' && 'report' in dialog && (
         <Modal
           title={t('importReport')}
-          onClose={() => onOpen(dialog.id)}
+          onClose={() => setDialog({ who: dialog.id })}
           footer={
-            <button type="button" className="btn primary" onClick={() => onOpen(dialog.id)}>
+            <button type="button" className="btn primary" onClick={() => setDialog({ who: dialog.id })}>
               {t('openProject')}
             </button>
           }
@@ -161,6 +163,77 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
         </Modal>
       )}
     </div>
+  );
+}
+
+/** After opening someone's project: whose name do my codings get? */
+function WhoDialog({ id, onDone }: { id: string; onDone: () => void }) {
+  const [users, setUsers] = useState<{ id: string; name: string }[] | null>(null);
+  const [rev, setRev] = useState(0);
+  const [pick, setPick] = useState('');
+  const [name, setName] = useState(() => {
+    try {
+      return localStorage.getItem('qualsmith.myName') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    api.get(id).then(
+      (r) => {
+        const humans = r.project.users.filter((u) => u.kind === 'human');
+        // Only one coder without any codings: nothing to ask
+        if (humans.length === 1 && !r.project.codings.some((k) => k.user === humans[0].id)) return onDone();
+        setUsers(humans);
+        setRev(r.rev);
+        setPick(humans.find((u) => u.name.toLowerCase() === name.trim().toLowerCase())?.id ?? '');
+      },
+      (e) => (toast(errText(e), 'error'), onDone()),
+    );
+    // Once, when the dialog opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  const go = async () => {
+    let uid = pick;
+    if (!uid) {
+      const n = name.trim() || t('me');
+      const same = users!.find((u) => u.name.toLowerCase() === n.toLowerCase());
+      uid = same?.id ?? newId();
+      if (!same) {
+        try {
+          await api.change(id, { upsert: { users: [{ id: uid, name: n.slice(0, 80), kind: 'human' }] } }, rev);
+        } catch (e) {
+          toast(errText(e), 'error');
+          return;
+        }
+      }
+    }
+    setCurrentCoder(id, uid);
+    onDone();
+  };
+  if (!users) return null;
+  return (
+    <Modal
+      title={t('whoCodes')}
+      width={420}
+      onClose={onDone}
+      footer={
+        <button type="button" className="btn primary" onClick={() => void go()}>
+          {t('openProject')}
+        </button>
+      }
+    >
+      <p className="muted">{t('whoCodesBody')}</p>
+      <select className="select" value={pick} onChange={(e) => setPick(e.target.value)} aria-label={t('whoCodes')}>
+        <option value="">{t('iAmNew')}</option>
+        {users.map((u) => (
+          <option key={u.id} value={u.id}>
+            {u.name}
+          </option>
+        ))}
+      </select>
+      {!pick && <input className="input" style={{ marginTop: 8 }} autoFocus value={name} placeholder={t('yourName')} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void go()} />}
+    </Modal>
   );
 }
 

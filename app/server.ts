@@ -273,6 +273,9 @@ export function makeServer(store: Store, port: number) {
           coderA: b.coderA ? String(b.coderA) : undefined,
           coderB: b.coderB ? String(b.coderB) : undefined,
           attribute: b.attribute ? String(b.attribute) : undefined,
+          docs: Array.isArray(b.docs) && b.docs.length ? b.docs.map(String) : undefined,
+          subcodes: b.subcodes !== false,
+          withoutSpeaker: b.withoutSpeaker ? String(b.withoutSpeaker) : undefined,
         });
         return { ...saveFile(r.fileName, r.data), report: r.report ?? [] };
       },

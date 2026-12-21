@@ -223,8 +223,11 @@ export function recentCodes(projectId: string): string[] {
     return [];
   }
 }
+/** Codes keep the shortcut number they first got; when all nine are taken the oldest makes room. */
 export function useCode(projectId: string, codeId: string) {
-  const list = [codeId, ...recentCodes(projectId).filter((c) => c !== codeId)].slice(0, 9);
+  const old = recentCodes(projectId);
+  if (old.includes(codeId)) return;
+  const list = [...old, codeId].slice(-9);
   try {
     localStorage.setItem(`qualsmith.recent.${projectId}`, JSON.stringify(list));
   } catch {

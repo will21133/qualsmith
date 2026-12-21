@@ -7,7 +7,7 @@ import * as A from '../../core/analysis.ts';
 import { paragraphs, paragraphAt } from '../../core/paragraphs.ts';
 import { useCtx } from './Workspace.tsx';
 import { api, fileBase64 } from './api.ts';
-import { t, errText, getLang } from './i18n.ts';
+import { t, errText, getLang, fmtDate } from './i18n.ts';
 import { toast, Confirm } from './ui.tsx';
 import { Textarea } from './DocView.tsx';
 import { AIDialog, CodeDialog } from './dialogs.tsx';
@@ -101,6 +101,7 @@ export function CodebookView() {
                     >
                       {f.segments}
                     </button>
+                    {f.segmentsWithChildren > f.segments && <div className="muted small">{t('inSubcodes', { n: f.segmentsWithChildren - f.segments })}</div>}
                   </td>
                   <td className="num">{f.cases}</td>
                 </tr>
@@ -124,8 +125,13 @@ export function CasesView() {
     try {
       const { rows } = await api.extractTable(f.name, await fileBase64(f));
       if (rows.length < 2) throw new Error(t('tableEmpty'));
-      const ok = run(() => ops.casesFromTable(p, rows[0].map(String), rows.slice(1).map((r) => r.map(String))), t('undoImportCases'));
-      if (ok) toast(t('casesImported', { n: rows.length - 1 }));
+      const r = ops.casesFromTable(p, rows[0].map(String), rows.slice(1).map((x) => x.map(String)));
+      if (run(() => r.change, t('undoImportCases'))) {
+        const few = (l: string[]) => l.slice(0, 6).join(', ') + (l.length > 6 ? ', …' : '');
+        const parts = [...(r.matched.length ? [t('attrMatched', { n: r.matched.length })] : []), ...(r.created.length ? [t('attrCreated', { n: r.created.length, names: few(r.created) })] : [])];
+        toast(parts.join(' · '));
+        if (r.withoutDocument.length && p.documents.length) toast(t('attrNoDoc', { names: few(r.withoutDocument) }), 'error');
+      }
     } catch (e) {
       toast(errText(e), 'error');
     }
@@ -364,7 +370,7 @@ export function MemosView() {
                 <span className="spacer" />
                 <span className="muted small">
                   {u?.name}
-                  {u?.kind === 'ai' ? ' (AI)' : ''} · {new Date(m.modified).toLocaleDateString()}
+                  {u?.kind === 'ai' ? ' (AI)' : ''} · {fmtDate(m.modified)}
                 </span>
                 <button type="button" className="icon-btn hover" aria-label={t('delete')} onClick={() => run(() => ({ remove: { memos: [m.id] } }), t('undoMemo'))}>
                   <Trash2 size={13} />
@@ -404,7 +410,10 @@ export function AIView() {
           className={`btn ${p.aiAccess ? '' : 'primary'}`}
           onClick={() => {
             const on = !p.aiAccess;
-            apply({ set: { aiAccess: on }, log: [{ at: new Date().toISOString(), user: me.id, action: on ? 'ai-access-on' : 'ai-access-off', detail: on ? 'AI access switched on' : 'AI access switched off' }] }, on ? t('aiOn') : t('aiOff'));
+            const go = () => apply({ set: { aiAccess: on }, log: [{ at: new Date().toISOString(), user: me.id, action: on ? 'ai-access-on' : 'ai-access-off', detail: on ? 'AI access switched on' : 'AI access switched off' }] }, on ? t('aiOn') : t('aiOff'));
+            // Sharing interview data is a decision, not a click
+            if (on) dialog(<Confirm title={t('turnOnAIQ')} body={t('aiAccessOffBody')} onClose={() => dialog(null)} onConfirm={go} />);
+            else go();
           }}
         >
           {p.aiAccess ? t('turnOffAI') : t('turnOnAI')}
@@ -510,7 +519,7 @@ export function AIView() {
           <tbody>
             {[...p.log].reverse().map((l, i) => (
               <tr key={i}>
-                <td className="nowrap muted">{new Date(l.at).toLocaleString()}</td>
+                <td className="nowrap muted">{fmtDate(l.at, true)}</td>
                 <td className="nowrap">
                   {users.get(l.user)?.name ?? '—'}
                   {users.get(l.user)?.kind === 'ai' ? ' (AI)' : ''}

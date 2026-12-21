@@ -207,7 +207,7 @@ test('frequencies count cases, and the matrix splits by attribute', () => {
     const t = q.documents.find((x) => x.id === d.id)!.text;
     q = ap(q, ops.codeSpan(q, { doc: d.id, start: 0, end: Math.min(10, t.length), code: support.id, user: ana.id }).change);
   }
-  q = ap(q, ops.casesFromTable(q, ['Participant', 'Gender', 'Age'], [['P01', 'Female', '21'], ['P02', 'Male', '23']]));
+  q = ap(q, ops.casesFromTable(q, ['Participant', 'Gender', 'Age'], [['P01', 'Female', '21'], ['P02', 'Male', '23']]).change);
   assert.equal(q.cases.length, 2);
   assert.equal(q.variables.find((v) => v.name === 'Age')!.type, 'number');
   const f = A.frequencies(q).find((x) => x.code === support.id)!;
@@ -260,7 +260,7 @@ function codedSample() {
   p = ap(p, ops.writeMemo(p, { target: { kind: 'coding', id: coding.id }, text: 'Emoji marks frustration.', user: s.ana.id }).change);
   p = ap(p, ops.writeMemo(p, { target: { kind: 'code', id: s.support.id }, text: 'Central theme.', title: 'Support', user: s.ana.id }).change);
   p = ap(p, ops.writeMemo(p, { target: { kind: 'project' }, text: 'Started coding.', user: s.ana.id }).change);
-  p = ap(p, ops.casesFromTable(p, ['Case', 'Gender'], [['P01', 'Female'], ['P02', 'Male']]));
+  p = ap(p, ops.casesFromTable(p, ['Case', 'Gender'], [['P01', 'Female'], ['P02', 'Male']]).change);
   void d1t;
   return { ...s, p };
 }
@@ -338,4 +338,49 @@ test('REFI-QDA import: CRLF text, positions in code points, ATLAS.ti counting, u
   const r2 = importProject(xml('ATLAS.ti 26', s1), read);
   const k2 = r2.project.codings[0];
   assert.equal(r2.project.documents[0].text.slice(k2.start, k2.end), 'two');
+});
+
+test('round 2 (interface test): attributes join existing cases, exports include subcodes and right paragraphs, agreement uses shared documents', async () => {
+  let p = emptyProject('R2', 'Ana');
+  const ana = p.users[0].id;
+  for (const [n, x] of [['P01 Hana.docx', 'Interviewer: Hello\nHana: I work at home. I feel watched all day.\n\nInterviewer: Why?\nHana: Chat never stops.'], ['P02 Tomas.txt', 'Interviewer: Hello\nTomas: I like it.'], ['P03 小林访谈.txt', '采访者：你好\n小林：我喜欢。']] as const) p = ap(p, ops.addDocument(p, n, x).change);
+  p = ap(p, ops.casesForDocuments(p, p.documents.map((d) => d.id)));
+  const r = ops.casesFromTable(p, ['Name', 'Gender'], [['Hana', 'F'], ['Tomas', 'M'], ['小林', 'F'], ['Tom', 'M']]);
+  const q = ap(p, r.change);
+  assert.equal(q.cases.length, 4);
+  assert.deepEqual(r.matched, [['Hana', 'P01 Hana'], ['Tomas', 'P02 Tomas'], ['小林', 'P03 小林访谈']]);
+  assert.deepEqual(r.created, ['Tom']);
+  assert.deepEqual(r.withoutDocument, ['Tom']);
+  assert.ok(q.cases.slice(0, 3).every((c) => c.docs.length === 1 && Object.keys(c.values).length === 1));
+
+  // Parent theme with passages only in its subcode
+  const a = ops.addCode(p, { name: 'Theme', user: ana });
+  p = ap(p, a.change);
+  const b = ops.addCode(p, { name: 'Sub', parent: a.code.id, user: ana });
+  p = ap(p, b.change);
+  const d = p.documents[0];
+  const at = d.text.indexOf('I feel watched');
+  p = ap(p, ops.codeSpan(p, { doc: d.id, start: at, end: at + 14, code: b.code.id, user: ana }).change);
+  const { quotes } = await import('../app/exporters.ts');
+  const { ZipReader } = await import('../app/zip.ts');
+  const text = (sub: boolean) => new ZipReader(quotes(p, [a.code.id], {}, 'en', 'docx', sub), 'x').text('word/document.xml')!;
+  assert.match(text(true), /I feel watched/);
+  assert.match(text(true), /P01 Hana\.docx, ¶2</, 'a passage in the middle of paragraph 2 is cited as ¶2');
+  assert.doesNotMatch(text(false), /I feel watched/);
+
+  // Only documents both coders coded are compared by default
+  const u = ops.ensureUser(p, 'Ben', 'human');
+  p = ap(p, u.change);
+  p = ap(p, ops.codeSpan(p, { doc: d.id, start: at, end: at + 14, code: b.code.id, user: u.user.id }).change);
+  p = ap(p, ops.codeSpan(p, { doc: p.documents[1].id, start: 0, end: 12, code: b.code.id, user: ana }).change);
+  const g = A.agreement(p, ana, u.user.id);
+  assert.deepEqual(g.docs, [d.id]);
+  assert.deepEqual(g.leftOut, [p.documents[1].id]);
+  assert.equal(g.overall.kappa, 1);
+  assert.equal(A.agreement(p, ana, u.user.id, { docs: p.documents.map((x) => x.id) }).docs.length, 3);
+
+  assert.deepEqual(ops.wholeWords('never watching.', 7, 12), [6, 14]);
+  assert.deepEqual(ops.wholeWords('我喜欢在家工作', 1, 3), [1, 3]);
+  const w = A.wordFrequency(p, { withoutSpeaker: 'Interviewer' }).map((x) => x.word);
+  assert.ok(!w.includes('hello') && w.includes('watched'));
 });

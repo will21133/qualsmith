@@ -25,11 +25,11 @@ import * as ops from '../../core/ops.ts';
 import { api, fileBase64, type Saved } from './api.ts';
 import { t, errText, getLang, setLang, useLang, loc } from './i18n.ts';
 import { Confirm, Menu, Modal, toast } from './ui.tsx';
-import { useProject, useProjectState, currentCoder, setCurrentCoder, type ProjectState } from './state.ts';
+import { useProject, useProjectState, currentCoder, setCurrentCoder, useCode, type ProjectState } from './state.ts';
 import { DocView } from './DocView.tsx';
 import { Analysis } from './Analysis.tsx';
 import { CodebookView, CasesView, MemosView, AIView } from './Views.tsx';
-import { AIDialog, CodeDialog, MergeDialog, CoderDialog, Logo, savedToast } from './dialogs.tsx';
+import { AIDialog, CodeDialog, MergeDialog, MoveDialog, CoderDialog, Logo, savedToast } from './dialogs.tsx';
 
 export type View = 'code' | 'codebook' | 'cases' | 'analysis' | 'memos' | 'ai';
 
@@ -49,6 +49,9 @@ export interface Ctx {
   setCode: (id: string | null) => void;
   /** Set by the document view: the text selected now, if any. */
   selection: React.MutableRefObject<{ doc: string; start: number; end: number } | null>;
+  /** Show and count only this coder's work (blind coding) */
+  onlyMine: boolean;
+  setOnlyMine: (v: boolean) => void;
   /** Apply a code to the current selection. */
   codeSelection: (codeId: string) => boolean;
   exportFile: (kind: string, extra?: Record<string, unknown>) => void;
@@ -84,6 +87,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
   const [focusSpan, setFocusSpan] = useState<[number, number] | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [dialogNode, setDialogNode] = useState<ReactNode>(null);
+  const [onlyMine, setOnlyMine] = useState(false);
   const selection = useRef<{ doc: string; start: number; end: number } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -128,11 +132,9 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
       if (!sel) return false;
       const ok = run(() => ops.codeSpan(s.project, { doc: sel.doc, start: sel.start, end: sel.end, code: codeId, user: me.id }).change, t('undoCode'));
       if (ok) {
-        try {
-          localStorage.setItem(`qualsmith.recent.${s.id}`, JSON.stringify([codeId, ...JSON.parse(localStorage.getItem(`qualsmith.recent.${s.id}`) ?? '[]').filter((x: string) => x !== codeId)].slice(0, 9)));
-        } catch {
-          /* ignore */
-        }
+        useCode(s.id, codeId);
+        selection.current = null;
+        window.dispatchEvent(new Event('qualsmith:coded'));
       }
       return ok;
     },
@@ -165,6 +167,8 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
     code,
     setCode,
     selection,
+    onlyMine,
+    setOnlyMine,
     codeSelection,
     exportFile,
     dialog: (d) => setDialogNode(d),
@@ -424,17 +428,18 @@ function ProjectName() {
 // ---------- Documents ----------
 
 function DocList({ onImport }: { onImport: () => void }) {
-  const { p, doc, openDoc, run, dialog, view } = useCtx();
+  const { p, me, onlyMine, doc, openDoc, run, dialog, view } = useCtx();
   const counts = useMemo(() => {
     const m = new Map<string, { c: number; s: number }>();
     for (const k of p.codings) {
+      if (onlyMine && k.user !== me.id) continue;
       const x = m.get(k.doc) ?? { c: 0, s: 0 };
       if (k.status === 'confirmed') x.c++;
       else x.s++;
       m.set(k.doc, x);
     }
     return m;
-  }, [p.codings]);
+  }, [p.codings, onlyMine, me.id]);
   const [renaming, setRenaming] = useState<string | null>(null);
   return (
     <section className="side-section docs">
@@ -520,7 +525,7 @@ function DocList({ onImport }: { onImport: () => void }) {
 // ---------- Code tree ----------
 
 function CodeTree() {
-  const { p, me, run, code, setCode, codeSelection, dialog, view } = useCtx();
+  const { p, me, onlyMine, run, code, setCode, codeSelection, dialog, view } = useCtx();
   const [filter, setFilter] = useState('');
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [drag, setDrag] = useState<string | null>(null);
@@ -534,9 +539,9 @@ function CodeTree() {
   const counts = useMemo(() => {
     const own = new Map<string, number>();
     const sug = new Map<string, number>();
-    for (const k of p.codings) (k.status === 'confirmed' ? own : sug).set(k.code, ((k.status === 'confirmed' ? own : sug).get(k.code) ?? 0) + 1);
+    for (const k of p.codings) if (!onlyMine || k.user === me.id) (k.status === 'confirmed' ? own : sug).set(k.code, ((k.status === 'confirmed' ? own : sug).get(k.code) ?? 0) + 1);
     return { own, sug };
-  }, [p.codings]);
+  }, [p.codings, onlyMine, me.id]);
   const f = filter.trim().toLowerCase();
   const visible = tree.filter(({ code: c }) => {
     if (f) return codePath(p, c.id).toLowerCase().includes(f);
@@ -708,6 +713,7 @@ function CodeMenu({ c, onNewChild }: { c: Code; onNewChild: () => void }) {
             setView('analysis');
           },
         },
+        { label: t('moveTo'), run: () => dialog(<MoveDialog code={c} onClose={() => dialog(null)} />) },
         ...(c.parent ? [{ label: t('moveTop'), run: () => run(() => ops.updateCode(p, c.id, { parent: null }), t('undoMoveCode')) }] : []),
         { label: t('mergeInto'), run: () => dialog(<MergeDialog from={c} onClose={() => dialog(null)} />) },
         {

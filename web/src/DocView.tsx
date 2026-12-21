@@ -6,7 +6,7 @@ import { codePath, codeTree, caseOfDoc, type Coding, type Project } from '../../
 import * as ops from '../../core/ops.ts';
 import { paragraphs } from '../../core/paragraphs.ts';
 import { useCtx } from './Workspace.tsx';
-import { t, errText } from './i18n.ts';
+import { t, errText, fmtDate } from './i18n.ts';
 import { toast } from './ui.tsx';
 import { recentCodes } from './state.ts';
 
@@ -41,17 +41,26 @@ const hexA = (hex: string, a: number) => {
 
 export function DocView({ onImport }: { onImport: () => void }) {
   const ctx = useCtx();
-  const { p, doc: docId, me, code: selCode, focusSpan, selection } = ctx;
+  const { p, doc: docId, me, code: selCode, focusSpan, selection, onlyMine, setOnlyMine } = ctx;
   const d = p.documents.find((x) => x.id === docId);
   const textRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState<{ start: number; end: number; x: number; y: number } | null>(null);
   const [at, setAt] = useState<{ pos: number; ids: string[] } | null>(null);
-  const [onlyMine, setOnlyMine] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [find, setFind] = useState('');
   const [findIdx, setFindIdx] = useState(0);
   const [flash, setFlash] = useState<[number, number] | null>(null);
+
+  // Coded from the tree on the left
+  useEffect(() => {
+    const f = () => {
+      setPending(null);
+      window.getSelection()?.removeAllRanges();
+    };
+    window.addEventListener('qualsmith:coded', f);
+    return () => window.removeEventListener('qualsmith:coded', f);
+  }, []);
 
   // Reset when the document changes
   useEffect(() => {
@@ -141,13 +150,13 @@ export function DocView({ onImport }: { onImport: () => void }) {
     if (a === null && root && r.intersectsNode(root)) a = 0;
     if (b === null && root && r.intersectsNode(root)) b = d.text.length;
     if (a === null || b === null) return;
-    const [s, en] = ops.trimSpan(d.text, Math.min(a, b), Math.max(a, b));
-    if (en <= s) return;
+    const [s0, e0] = ops.trimSpan(d.text, Math.min(a, b), Math.max(a, b));
+    if (e0 <= s0) return;
+    const [s, en] = e.altKey ? [s0, e0] : ops.wholeWords(d.text, s0, e0);
     const rect = r.getBoundingClientRect();
     selection.current = { doc: d.id, start: s, end: en };
     setAt(null);
     setPending({ start: s, end: en, x: Math.min(rect.right, window.innerWidth - 330), y: rect.bottom + 6 });
-    void e;
   };
 
   // Jump to a span (from retrieval or search) and flash it
@@ -234,7 +243,8 @@ export function DocView({ onImport }: { onImport: () => void }) {
 
   const atCodings = at ? p.codings.filter((k) => at.ids.includes(k.id)) : [];
   const laneW = 16;
-  const shownLanes = Math.min(lanes, 10);
+  // Room for a few stripes from the start, so that lines do not re-wrap with every new code
+  const shownLanes = Math.max(5, Math.min(lanes, 10));
 
   return (
     <div className="docview">
@@ -266,14 +276,16 @@ export function DocView({ onImport }: { onImport: () => void }) {
               </>
             )}
           </div>
-          <label className="check small">
+          <label className="check small" title={t('blindNote')}>
             <input type="checkbox" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} />
             {t('onlyMine')}
           </label>
-          <label className="check small">
-            <input type="checkbox" checked={showSuggestions} onChange={(e) => setShowSuggestions(e.target.checked)} />
-            {t('showSuggestions')}
-          </label>
+          {p.codings.some((k) => k.status === 'suggested') && (
+            <label className="check small">
+              <input type="checkbox" checked={showSuggestions} onChange={(e) => setShowSuggestions(e.target.checked)} />
+              {t('showSuggestions')}
+            </label>
+          )}
         </header>
         <div className="doc-scroll" ref={scrollRef}>
           <div className="doc-page" style={{ paddingRight: 24 + shownLanes * laneW }}>
@@ -402,6 +414,8 @@ function CodePopover({ x, y, text, onClose, onDone }: { x: number; y: number; te
   ];
   useEffect(() => {
     const away = (e: MouseEvent) => {
+      // A click on a code in the tree codes the selected text
+      if ((e.target as HTMLElement).closest?.('.code-row .side-open')) return;
       if (!ref.current?.contains(e.target as Node)) onClose();
     };
     const tm = setTimeout(() => window.addEventListener('mousedown', away), 0);
@@ -482,7 +496,9 @@ function CodePopover({ x, y, text, onClose, onDone }: { x: number; y: number; te
 
 function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onCloseAt: () => void; users: Map<string, { name: string; kind: string }> }) {
   const ctx = useCtx();
-  const { p, doc: docId, code: selCode, setCode, run, me, openDoc } = ctx;
+  const { p: full, doc: docId, code: selCode, setCode, run, me, openDoc, onlyMine } = ctx;
+  // Blind coding: the other coder's work is neither listed nor counted
+  const p = useMemo(() => (onlyMine ? { ...full, codings: full.codings.filter((k) => k.user === me.id) } : full), [full, onlyMine, me.id]);
   const d = p.documents.find((x) => x.id === docId)!;
   if (atCodings.length) {
     return (
@@ -522,7 +538,7 @@ function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onClo
               <li key={k.id}>
                 <button type="button" className="mini-quote" onClick={() => openDoc(d.id, [k.start, k.end])}>
                   {k.status === 'suggested' && <Sparkles size={11} className="ai-ico" />}
-                  {d.text.slice(k.start, k.end).slice(0, 160)}
+                  {k.end - k.start > 160 ? d.text.slice(k.start, k.start + 160).trimEnd() + '…' : d.text.slice(k.start, k.end)}
                 </button>
               </li>
             ))}
@@ -635,7 +651,7 @@ function CodingCard({ k, users }: { k: Coding; users: Map<string, { name: string
             {u?.kind === 'ai' && reviewer ? ` · ${t('acceptedBy', { name: reviewer.name })}` : ''}
           </>
         )}{' '}
-        · {new Date(k.created).toLocaleDateString()}
+        · {fmtDate(k.created)}
       </p>
       {k.rationale && <p className="cc-why">{k.rationale}</p>}
       {k.status === 'suggested' ? (
@@ -672,11 +688,20 @@ function CodingCard({ k, users }: { k: Coding; users: Map<string, { name: string
 export function Textarea({ value, onCommit, placeholder, rows = 3 }: { value: string; onCommit: (v: string) => void; placeholder?: string; rows?: number }) {
   const [v, setV] = useState(value);
   const focused = useRef(false);
+  const el = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!focused.current) setV(value);
   }, [value]);
+  // Grow with the text
+  useLayoutEffect(() => {
+    const x = el.current;
+    if (!x) return;
+    x.style.height = 'auto';
+    x.style.height = `${Math.min(420, x.scrollHeight + 2)}px`;
+  }, [v]);
   return (
     <textarea
+      ref={el}
       className="input textarea"
       rows={rows}
       value={v}

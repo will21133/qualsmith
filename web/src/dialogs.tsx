@@ -95,7 +95,7 @@ export function CodeDialog({
   };
   return (
     <Modal
-      title={code ? t('editCode') : t('newCode')}
+      title={(code ? t('editCode') : t('newCode')).replace('…', '')}
       onClose={onClose}
       width={460}
       footer={
@@ -155,11 +155,47 @@ export function CodeDialog({
   );
 }
 
+/** Put a code (with its subcodes) under another one. */
+export function MoveDialog({ code, onClose }: { code: Code; onClose: () => void }) {
+  const { p, run } = useCtx();
+  const blocked = descendants(p, code.id);
+  const [to, setTo] = useState(code.parent ?? '');
+  return (
+    <Modal
+      title={t('moveTitle', { name: code.name })}
+      onClose={onClose}
+      width={420}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancel')}
+          </button>
+          <button type="button" className="btn primary" onClick={() => (run(() => ops.updateCode(p, code.id, { parent: to || null }), t('undoMoveCode')), onClose())}>
+            {t('ok')}
+          </button>
+        </>
+      }
+    >
+      <select className="select" autoFocus value={to} onChange={(e) => setTo(e.target.value)}>
+        <option value="">{t('atTop')}</option>
+        {codeTree(p)
+          .filter(({ code: c }) => !blocked.has(c.id))
+          .map(({ code: c, depth }) => (
+            <option key={c.id} value={c.id}>
+              {'\u2003'.repeat(depth)}
+              {c.name}
+            </option>
+          ))}
+      </select>
+    </Modal>
+  );
+}
+
 export function MergeDialog({ from, onClose }: { from: Code; onClose: () => void }) {
   const { p, run } = useCtx();
   const blocked = descendants(p, from.id);
   const options = codeTree(p).filter(({ code: c }) => !blocked.has(c.id));
-  const [into, setInto] = useState(options[0]?.code.id ?? '');
+  const [into, setInto] = useState('');
   const n = p.codings.filter((k) => k.code === from.id).length;
   return (
     <Modal
@@ -181,6 +217,7 @@ export function MergeDialog({ from, onClose }: { from: Code; onClose: () => void
       <label className="field">
         <span>{t('mergeInto')}</span>
         <select className="select" value={into} onChange={(e) => setInto(e.target.value)}>
+          <option value="">{t('chooseCode')}</option>
           {options.map(({ code: c, depth }) => (
             <option key={c.id} value={c.id}>
               {'\u2003'.repeat(depth)}
@@ -213,7 +250,7 @@ export function CoderDialog({ onClose, onDone }: { onClose: () => void; onDone: 
   void ops;
   return (
     <Modal
-      title={t('addCoder')}
+      title={t('addCoder').replace('…', '')}
       onClose={onClose}
       width={420}
       footer={
