@@ -67,7 +67,16 @@ export class Store {
     }
     const c = this.cache.get(id);
     if (c && c.mtime === st.mtimeMs && c.size === st.size) return { project: c.project, rev: c.rev };
-    const buf = readFileSync(file);
+    let buf: Buffer;
+    for (let i = 0; ; i++) {
+      try {
+        buf = readFileSync(file);
+        break;
+      } catch (e: any) {
+        if (i >= 50 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+        sleep(20);
+      }
+    }
     let raw: unknown;
     try {
       raw = JSON.parse(buf.toString('utf8'));
@@ -142,7 +151,19 @@ export class Store {
     this.backup(id);
     const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
     writeFileSync(tmp, data);
-    renameSync(tmp, file);
+    // Windows refuses to replace a file another process is reading at that moment: try again briefly
+    for (let i = 0; ; i++) {
+      try {
+        renameSync(tmp, file);
+        break;
+      } catch (e: any) {
+        if (i >= 50 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) {
+          rmSync(tmp, { force: true });
+          throw e;
+        }
+        sleep(20);
+      }
+    }
     const st = statSync(file);
     const rev = this.hash(data);
     this.cache.set(id, { mtime: st.mtimeMs, size: st.size, project: valid, rev });

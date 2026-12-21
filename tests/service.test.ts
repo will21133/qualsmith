@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readdirSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { Store } from '../app/store.ts';
@@ -68,8 +68,8 @@ test('two processes writing at the same time do not lose changes', async () => {
   const user = p.users[0].id;
   // Another process adds 20 memos while this one adds 20 more
   const script = `
-    import { Store } from ${JSON.stringify(join(HERE, '../app/store.ts'))};
-    import * as ops from ${JSON.stringify(join(HERE, '../core/ops.ts'))};
+    import { Store } from ${JSON.stringify(pathToFileURL(join(HERE, '../app/store.ts')).href)};
+    import * as ops from ${JSON.stringify(pathToFileURL(join(HERE, '../core/ops.ts')).href)};
     const s = new Store(${JSON.stringify(store.root)});
     for (let i = 0; i < 20; i++) s.update(${JSON.stringify(id)}, (p) => ({ change: ops.writeMemo(p, { target: { kind: 'project' }, text: 'child ' + i, user: ${JSON.stringify(user)} }).change, result: null }));
   `;
