@@ -7,6 +7,7 @@ import { api, type Info, type Saved } from './api.ts';
 import { t, errText } from './i18n.ts';
 import { Modal, toast } from './ui.tsx';
 import { useCtx } from './Workspace.tsx';
+import { Textarea } from './DocView.tsx';
 
 export function Logo({ small }: { small?: boolean }) {
   return (
@@ -231,6 +232,17 @@ export function MergeDialog({ from, onClose }: { from: Code; onClose: () => void
   );
 }
 
+/** Thoughts about a code: why it exists, how it changed. Saved while typing. */
+export function CodeMemoDialog({ code, onClose }: { code: Code; onClose: () => void }) {
+  const { p, run, me } = useCtx();
+  const memo = p.memos.find((m) => m.target.kind === 'code' && m.target.id === code.id);
+  return (
+    <Modal title={`${t('memoOnCode')}: ${codePath(p, code.id)}`} onClose={onClose} width={520} footer={<button type="button" className="btn primary" onClick={onClose}>{t('ok')}</button>}>
+      <Textarea rows={8} value={memo?.text ?? ''} placeholder={t('memoCodeHint')} onCommit={(v, key) => run(() => (v.trim() || memo ? ops.writeMemo(p, { id: memo?.id, target: { kind: 'code', id: code.id }, text: v, user: me.id }).change : null), t('undoMemo'), key)} />
+    </Modal>
+  );
+}
+
 export function CoderDialog({ onClose, onDone }: { onClose: () => void; onDone: (id: string) => void }) {
   const { p, run } = useCtx();
   const [name, setName] = useState('');
@@ -247,7 +259,6 @@ export function CoderDialog({ onClose, onDone }: { onClose: () => void; onDone: 
       onClose();
     }
   };
-  void ops;
   return (
     <Modal
       title={t('addCoder').replace('…', '')}

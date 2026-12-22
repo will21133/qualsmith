@@ -13,11 +13,14 @@ export class ApiError extends Error {
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response;
+  const text = body === undefined ? undefined : JSON.stringify(body);
   try {
     r = await fetch(path, {
       method,
       headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: text,
+      // A change must reach the service also when the page is being closed
+      keepalive: !!text && path.endsWith('/change') && text.length < 60_000,
     });
   } catch {
     throw new ApiError('Qualsmith\'s local service is not responding. Restart the app.', 0, 'Qualsmith 的本地服务没有响应，请重新启动应用。');

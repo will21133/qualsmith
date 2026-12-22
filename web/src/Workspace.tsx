@@ -1,4 +1,5 @@
 // The project workspace: top bar, sidebar with documents and the code tree, and the main views.
+import { Boundary } from './Boundary.tsx';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Undo2,
@@ -17,11 +18,14 @@ import {
   Users,
   BarChart3,
   NotebookPen,
+  PanelLeft,
   Bot,
   UserRound,
 } from 'lucide-react';
-import { codeTree, codePath, descendants, caseOfDoc, applyChange, mergeChanges, type Project, type User, type Change, type Code } from '../../core/model.ts';
+import { codeTree, codePath, applyChange, mergeChanges, descendants, normalizeText, type Project, type User, type Change, type Code } from '../../core/model.ts';
 import * as ops from '../../core/ops.ts';
+import { frequencies } from '../../core/analysis.ts';
+import { casesOfDoc } from '../../core/speakers.ts';
 import { api, fileBase64, type Saved } from './api.ts';
 import { t, errText, getLang, setLang, useLang, loc } from './i18n.ts';
 import { Confirm, Menu, Modal, toast } from './ui.tsx';
@@ -29,7 +33,7 @@ import { useProject, useProjectState, currentCoder, setCurrentCoder, useCode, ty
 import { DocView } from './DocView.tsx';
 import { Analysis } from './Analysis.tsx';
 import { CodebookView, CasesView, MemosView, AIView } from './Views.tsx';
-import { AIDialog, CodeDialog, MergeDialog, MoveDialog, CoderDialog, Logo, savedToast } from './dialogs.tsx';
+import { AIDialog, CodeDialog, MergeDialog, MoveDialog, CoderDialog, CodeMemoDialog, Logo, savedToast } from './dialogs.tsx';
 
 export type View = 'code' | 'codebook' | 'cases' | 'analysis' | 'memos' | 'ai';
 
@@ -39,7 +43,7 @@ export interface Ctx {
   me: User;
   apply: (change: Change, label?: string) => boolean;
   /** Run an operation that may throw a user error; shows the message instead. */
-  run: (f: () => Change | null, label?: string) => boolean;
+  run: (f: () => Change | null, label?: string, key?: string) => boolean;
   view: View;
   setView: (v: View) => void;
   doc: string | null;
@@ -88,6 +92,8 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
   const [code, setCode] = useState<string | null>(null);
   const [dialogNode, setDialogNode] = useState<ReactNode>(null);
   const [onlyMine, setOnlyMine] = useState(false);
+  /** In a narrow window the lists on the left open over the page */
+  const [side, setSide] = useState(false);
   const selection = useRef<{ doc: string; start: number; end: number } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -110,10 +116,10 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
 
   const apply = useCallback((change: Change, label = '') => s.apply(change, label), [s]);
   const run = useCallback(
-    (f: () => Change | null, label = '') => {
+    (f: () => Change | null, label = '', key?: string) => {
       try {
         const ch = f();
-        return ch ? s.apply(ch, label) : false;
+        return ch ? s.apply(ch, label, key) : false;
       } catch (e) {
         toast(errText(e), 'error');
         return false;
@@ -204,6 +210,13 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
     };
   }, [s, exportFile]);
 
+  // Closing or reloading the page keeps what is being typed
+  useEffect(() => {
+    const f = () => (document.activeElement as HTMLElement | null)?.blur?.();
+    window.addEventListener('pagehide', f);
+    return () => window.removeEventListener('pagehide', f);
+  }, []);
+
   const importDocs = async (files: File[]) => {
     if (!files.length) return;
     toast(t('importing', { n: files.length }));
@@ -220,6 +233,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
       let cur = s.project;
       let change: Change = {};
       let first: string | null = null;
+      let added = 0;
       const errors: string[] = [];
       const notes: string[] = [];
       for (const x of out) {
@@ -228,7 +242,14 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           continue;
         }
         try {
+          const same = cur.documents.find((d) => d.text === normalizeText(x.text!));
+          if (same) {
+            notes.push(t('sameText', { name: x.name, other: same.name }));
+            first ??= same.id;
+            continue;
+          }
           const r = ops.addDocument(cur, x.name, x.text!, x.name);
+          added++;
           cur = applyChange(cur, r.change).project;
           change = mergeChanges(change, r.change);
           first ??= r.doc.id;
@@ -239,8 +260,12 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
       }
       if (apply(change, t('undoImport'))) {
         if (first) openDoc(first);
-        toast(t('imported', { n: out.length - errors.length }));
-      }
+        toast(t('imported', { n: added }));
+        // Several people in one document: whose words are whose decides every count
+        const ids = new Set(change.upsert?.documents?.map((d) => d.id));
+        const g = ops.groupDocuments(s.project).filter((x) => ids.has(x.doc.id) && x.free.length);
+        if (g.length) toast(t('groupFound', { name: g[0].doc.name, names: g[0].free.join(', ') }), 'info', { label: t('caseForEachSpeaker', { n: g[0].free.length }), run: () => run(() => ops.casesForSpeakers(s.project, g[0].doc.id, g[0].free), t('undoCase')) });
+      } else if (first) openDoc(first);
       if (errors.length || notes.length) setDialogNode(<ReportDialog report={[...errors, ...notes]} onClose={() => setDialogNode(null)} />);
     } catch (e) {
       toast(errText(e), 'error');
@@ -274,6 +299,9 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           <button type="button" className="icon-btn" title={t('backToProjects')} aria-label={t('backToProjects')} onClick={onClose}>
             <HomeIcon size={15} />
           </button>
+          <button type="button" className="icon-btn side-toggle" title={t('documentsAndCodes')} aria-label={t('documentsAndCodes')} aria-expanded={side} onClick={() => setSide(!side)}>
+            <PanelLeft size={15} />
+          </button>
           <Logo small />
           <ProjectName />
           <button type="button" className="icon-btn" title={`${t('undo')}${s.undoLabel ? ': ' + s.undoLabel : ''}`} aria-label={t('undo')} disabled={!s.canUndo} onClick={() => s.undo()}>
@@ -282,7 +310,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           <button type="button" className="icon-btn" title={t('redo')} aria-label={t('redo')} disabled={!s.canRedo} onClick={() => s.redo()}>
             <Redo2 size={15} />
           </button>
-          <span className={`save-status ${s.status}`}>{s.status === 'saving' ? t('saving') : s.status === 'error' ? t('saveFailed') : t('saved')}</span>
+          <span className={`save-status ${s.status}`}>{s.status === 'saving' || s.typing ? t('saving') : s.status === 'error' ? t('saveFailed') : t('saved')}</span>
           <span className="spacer" />
           <Menu
             align="right"
@@ -336,7 +364,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           </button>
         </header>
         <div className="ws-body">
-          <aside className="sidebar">
+          <aside className={`sidebar${side ? ' open' : ''}`} onClick={(e) => (e.target as HTMLElement).closest('.side-open') && setSide(false)}>
             <DocList onImport={() => fileRef.current?.click()} />
             <CodeTree />
           </aside>
@@ -351,12 +379,14 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
               ))}
             </nav>
             <div className="view">
+              <Boundary key={view}>
               {view === 'code' && <DocView onImport={() => fileRef.current?.click()} />}
               {view === 'codebook' && <CodebookView />}
               {view === 'cases' && <CasesView />}
               {view === 'analysis' && <Analysis />}
               {view === 'memos' && <MemosView />}
               {view === 'ai' && <AIView />}
+              </Boundary>
             </div>
           </main>
         </div>
@@ -462,7 +492,7 @@ function DocList({ onImport }: { onImport: () => void }) {
         )}
         {p.documents.map((d) => {
           const c = counts.get(d.id);
-          const kase = caseOfDoc(p, d.id);
+          const who = casesOfDoc(p, d.id);
           return (
             <li key={d.id} className={`side-item${doc === d.id && view === 'code' ? ' on' : ''}`}>
               {renaming === d.id ? (
@@ -484,7 +514,7 @@ function DocList({ onImport }: { onImport: () => void }) {
                 <button type="button" className="side-open" onClick={() => openDoc(d.id)} title={d.name}>
                   <FileText size={14} className="muted" />
                   <span className="side-name">{d.name}</span>
-                  {kase && <span className="case-tag">{kase.name}</span>}
+                  {who.length > 0 && <span className="case-tag" title={who.map((x) => x.name).join(', ')}>{who.length > 1 ? t('nCases', { n: who.length }) : who[0].name}</span>}
                   {c?.s ? <span className="badge ai" title={t('openSuggestions')}>{c.s}</span> : null}
                   <span className="count">{c?.c ?? 0}</span>
                 </button>
@@ -537,11 +567,12 @@ function CodeTree() {
     return m;
   }, [p.codes]);
   const counts = useMemo(() => {
-    const own = new Map<string, number>();
+    // The same numbers as in Analysis and the codebook
+    const own = new Map(frequencies(p, onlyMine ? { users: [me.id] } : {}).map((x) => [x.code, x.segmentsWithChildren]));
     const sug = new Map<string, number>();
-    for (const k of p.codings) if (!onlyMine || k.user === me.id) (k.status === 'confirmed' ? own : sug).set(k.code, ((k.status === 'confirmed' ? own : sug).get(k.code) ?? 0) + 1);
+    for (const k of p.codings) if (k.status === 'suggested' && (!onlyMine || k.user === me.id)) sug.set(k.code, (sug.get(k.code) ?? 0) + 1);
     return { own, sug };
-  }, [p.codings, onlyMine, me.id]);
+  }, [p, onlyMine, me.id]);
   const f = filter.trim().toLowerCase();
   const visible = tree.filter(({ code: c }) => {
     if (f) return codePath(p, c.id).toLowerCase().includes(f);
@@ -614,8 +645,7 @@ function CodeTree() {
         )}
         {visible.map(({ code: c, depth }) => {
           // Parents show their own codings plus those of their subcodes
-          let n = 0;
-          for (const x of descendants(p, c.id)) n += counts.own.get(x) ?? 0;
+          const n = counts.own.get(c.id) ?? 0;
           const sg = counts.sug.get(c.id) ?? 0;
           const hasKids = (kids.get(c.id) ?? 0) > 0;
           return (
@@ -705,6 +735,7 @@ function CodeMenu({ c, onNewChild }: { c: Code; onNewChild: () => void }) {
               />,
             ),
         },
+        { label: t('memoOnCode'), run: () => dialog(<CodeMemoDialog code={c} onClose={() => dialog(null)} />) },
         { label: t('newSubcode'), run: onNewChild },
         {
           label: t('showSegments'),

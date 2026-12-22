@@ -1,6 +1,8 @@
 // Queries on a project: retrieval by code, frequencies, co-occurrence, code × case matrices,
 // inter-coder agreement and word frequency. Pure functions.
-import { codePath, codeTree, descendants, caseOfDoc, UserError, type Coding, type Project } from './model.ts';
+import { codePath, codeTree, descendants, UserError, type Coding, type Project } from './model.ts';
+import { bySpeaker, casesIn, casesOfDoc, speakers, speakersIn, turnsOf } from './speakers.ts';
+export { speakers } from './speakers.ts';
 
 export interface Filter {
   /** Only these coders (user ids). Default: everyone. */
@@ -9,26 +11,33 @@ export interface Filter {
   suggestions?: boolean;
   /** Only these documents. */
   docs?: string[];
-  /** Only documents of cases with these attribute values: { variableId: [values] }. */
+  /** Only these cases (ids): their documents, and their turns in documents with several speakers. */
+  cases?: string[];
+  /** Only cases with these attribute values: { variableId: [values] }. */
   attributes?: Record<string, string[]>;
 }
 
+/** Ids of the cases a filter lets through; null: it does not look at cases. */
+function casesMatching(p: Project, f: Filter): Set<string> | null {
+  const attrs = Object.entries(f.attributes ?? {}).filter(([, v]) => v.length);
+  if (!attrs.length && !f.cases?.length) return null;
+  return new Set(p.cases.filter((c) => (!f.cases?.length || f.cases.includes(c.id)) && attrs.every(([k, vals]) => vals.includes(c.values[k] ?? ''))).map((c) => c.id));
+}
+
+/** Documents with words of the cases wanted. */
 export function docsMatching(p: Project, f: Filter = {}): Set<string> {
   let ids = p.documents.map((d) => d.id);
   if (f.docs?.length) ids = ids.filter((d) => f.docs!.includes(d));
-  const attrs = Object.entries(f.attributes ?? {}).filter(([, v]) => v.length);
-  if (attrs.length)
-    ids = ids.filter((d) => {
-      const c = caseOfDoc(p, d);
-      return !!c && attrs.every(([k, vals]) => vals.includes(c.values[k] ?? ''));
-    });
+  const only = casesMatching(p, f);
+  if (only) ids = ids.filter((d) => casesOfDoc(p, d).some((c) => only.has(c.id)));
   return new Set(ids);
 }
 
 export function codingsMatching(p: Project, f: Filter = {}): Coding[] {
   const docs = docsMatching(p, f);
   const users = f.users?.length ? new Set(f.users) : null;
-  return p.codings.filter((k) => docs.has(k.doc) && (!users || users.has(k.user)) && (f.suggestions || k.status === 'confirmed'));
+  const only = casesMatching(p, f);
+  return p.codings.filter((k) => docs.has(k.doc) && (!users || users.has(k.user)) && (f.suggestions || k.status === 'confirmed') && (!only || !bySpeaker(p, k.doc) || casesIn(p, k.doc, k.start, k.end).some((c) => only.has(c.id))));
 }
 
 /** Merge intervals (sorted, overlapping or touching joined). */
@@ -58,21 +67,28 @@ function intersect(x: [number, number][], y: [number, number][]): number {
 }
 
 /**
- * Coded regions per code and document: overlapping codings of a code (by any of the chosen coders) count once.
- * With `withChildren`, a code's regions include those of its subcodes.
+ * Passages per code and document. The one counting rule of the program: overlapping or touching codings of the same
+ * code are one passage, whoever made them. With `withChildren`, the passages of the subcodes are added.
  */
 export function regions(p: Project, f: Filter = {}, withChildren = false): Map<string, Map<string, [number, number][]>> {
   const raw = new Map<string, Map<string, [number, number][]>>();
   for (const k of codingsMatching(p, f)) {
-    const targets = withChildren ? ancestorsAndSelf(p, k.code) : [k.code];
-    for (const c of targets) {
-      const byDoc = raw.get(c) ?? new Map();
-      raw.set(c, byDoc);
-      byDoc.set(k.doc, [...(byDoc.get(k.doc) ?? []), [k.start, k.end]]);
-    }
+    const byDoc = raw.get(k.code) ?? new Map<string, [number, number][]>();
+    raw.set(k.code, byDoc);
+    const l = byDoc.get(k.doc);
+    if (l) l.push([k.start, k.end]);
+    else byDoc.set(k.doc, [[k.start, k.end]]);
   }
   for (const byDoc of raw.values()) for (const [d, s] of byDoc) byDoc.set(d, union(s));
-  return raw;
+  if (!withChildren) return raw;
+  const all = new Map<string, Map<string, [number, number][]>>();
+  for (const [code, byDoc] of raw)
+    for (const c of ancestorsAndSelf(p, code)) {
+      const to = all.get(c) ?? new Map<string, [number, number][]>();
+      all.set(c, to);
+      for (const [d, s] of byDoc) to.set(d, [...(to.get(d) ?? []), ...s]);
+    }
+  return all;
 }
 
 function ancestorsAndSelf(p: Project, codeId: string): string[] {
@@ -85,10 +101,16 @@ function ancestorsAndSelf(p: Project, codeId: string): string[] {
 // ---------- Retrieval ----------
 
 export interface Segment {
+  /** First of the codings that make up the passage */
   coding: string;
+  codings: string[];
   doc: string;
   docName: string;
+  /** The case, or the cases when several people speak in the passage */
   caseName: string | null;
+  cases: string[];
+  /** Who speaks, in a transcript with labels */
+  speakers: string[];
   code: string;
   codePath: string;
   start: number;
@@ -97,6 +119,8 @@ export interface Segment {
   before: string;
   after: string;
   coders: string[];
+  /** The coders marked it with different limits; the text is all of it */
+  differ: boolean;
   status: Coding['status'];
   rationale: string;
   memo: string;
@@ -112,34 +136,58 @@ export function retrieve(p: Project, codeId: string, f: Filter = {}, withChildre
   const memos = new Map(p.memos.filter((m) => m.target.kind === 'coding').map((m) => [m.target.id!, m.text]));
   const list = codingsMatching(p, f).filter((k) => codes.has(k.code));
   list.sort((a, b) => docOrder.get(a.doc)! - docOrder.get(b.doc)! || a.start - b.start || a.end - b.end);
-  // Same span coded by several coders → one segment listing them
+  // One passage for overlapping codings of the same code, listing its coders
   const out: Segment[] = [];
+  const open = new Map<string, Segment>();
   for (const k of list) {
-    const prev = out[out.length - 1];
+    const key = `${k.doc}|${k.code}|${k.status}`;
+    const prev = open.get(key);
     const who = users.get(k.user) ?? '?';
-    if (prev && prev.doc === k.doc && prev.start === k.start && prev.end === k.end && prev.code === k.code) {
+    if (prev && k.start <= prev.end) {
       if (!prev.coders.includes(who)) prev.coders.push(who);
+      if (k.start !== prev.start || k.end !== prev.end) prev.differ = true;
+      prev.end = Math.max(prev.end, k.end);
+      prev.codings.push(k.id);
+      if (k.rationale) prev.rationale = [prev.rationale, k.rationale].filter(Boolean).join(' / ');
+      const memo = memos.get(k.id);
+      if (memo) prev.memo = [prev.memo, memo].filter(Boolean).join(' / ');
       continue;
     }
     const d = docs.get(k.doc)!;
-    out.push({
+    const s: Segment = {
       coding: k.id,
+      codings: [k.id],
+      cases: [],
+      speakers: [],
+      differ: false,
       doc: k.doc,
       docName: d.name,
-      caseName: caseOfDoc(p, k.doc)?.name ?? null,
+      caseName: null,
       code: k.code,
       codePath: codePath(p, k.code),
       start: k.start,
       end: k.end,
-      text: d.text.slice(k.start, k.end),
-      // Context stays within the paragraph
-      before: d.text.slice(Math.max(0, k.start - context, d.text.lastIndexOf('\n', k.start - 1) + 1), k.start),
-      after: d.text.slice(k.end, Math.min(k.end + context, d.text.indexOf('\n', k.end) < 0 ? d.text.length : d.text.indexOf('\n', k.end))),
+      text: '',
+      before: '',
+      after: '',
       coders: [who],
       status: k.status,
       rationale: k.rationale,
       memo: memos.get(k.id) ?? '',
-    });
+    };
+    out.push(s);
+    open.set(key, s);
+  }
+  for (const s of out) {
+    const { text } = docs.get(s.doc)!;
+    s.text = text.slice(s.start, s.end);
+    // Context stays within the paragraph
+    s.before = text.slice(Math.max(0, s.start - context, text.lastIndexOf('\n', s.start - 1) + 1), s.start);
+    s.after = text.slice(s.end, Math.min(s.end + context, text.indexOf('\n', s.end) < 0 ? text.length : text.indexOf('\n', s.end)));
+    const cs = casesIn(p, s.doc, s.start, s.end);
+    s.cases = cs.map((c) => c.id);
+    s.caseName = cs.length ? cs.map((c) => c.name).join(', ') : null;
+    s.speakers = speakersIn(p, s.doc, s.start, s.end);
   }
   return out;
 }
@@ -165,7 +213,6 @@ export interface Frequency {
 export function frequencies(p: Project, f: Filter = {}): Frequency[] {
   const own = regions(p, f, false);
   const all = regions(p, f, true);
-  const caseOf = new Map<string, string | null>(p.documents.map((d) => [d.id, caseOfDoc(p, d.id)?.id ?? null]));
   const count = (m?: Map<string, [number, number][]>) => {
     if (!m) return { segments: 0, documents: 0, cases: 0, chars: 0 };
     let segments = 0;
@@ -174,8 +221,12 @@ export function frequencies(p: Project, f: Filter = {}): Frequency[] {
     for (const [d, s] of m) {
       segments += s.length;
       chars += total(s);
-      // A document without a case counts as its own case
-      cases.add(caseOf.get(d) ?? `doc:${d}`);
+      for (const [a, b] of s) {
+        const l = casesIn(p, d, a, b);
+        for (const c of l) cases.add(c.id);
+        // A document without a case counts as its own case; not so a speaker without one, such as the moderator
+        if (!l.length && !bySpeaker(p, d)) cases.add(`doc:${d}`);
+      }
     }
     return { segments, documents: m.size, cases: cases.size, chars };
   };
@@ -197,9 +248,10 @@ export interface Cooccurrence {
   docs: number[][];
 }
 
-export function cooccurrence(p: Project, codeIds?: string[], f: Filter = {}): Cooccurrence {
+export function cooccurrence(p: Project, codeIds?: string[], f: Filter = {}, withChildren = false): Cooccurrence {
   const codes = codeIds?.length ? codeIds : codeTree(p).map((x) => x.code.id);
-  const reg = regions(p, f, false);
+  const reg = regions(p, f, withChildren);
+  const line = new Map(codes.map((c) => [c, new Set(ancestorsAndSelf(p, c))]));
   const cells = codes.map(() => codes.map(() => 0));
   const docs = codes.map(() => codes.map(() => 0));
   codes.forEach((a, i) => {
@@ -213,6 +265,8 @@ export function cooccurrence(p: Project, codeIds?: string[], f: Filter = {}): Co
         docs[i][j] = ra.size;
         return;
       }
+      // A theme always overlaps its own subcodes: that says nothing
+      if (withChildren && (line.get(a)!.has(b) || line.get(b)!.has(a))) return;
       const rb = reg.get(b);
       if (!rb) return;
       let n = 0;
@@ -259,7 +313,6 @@ export function matrix(p: Project, codeIds: string[] | undefined, by: 'case' | s
     colOfCase = (c) => byCase.get(c) ?? null;
   }
   const colIndex = new Map(cols.map((c, i) => [c.id, i]));
-  const caseOf = new Map(p.documents.map((d) => [d.id, caseOfDoc(p, d.id)?.id ?? null]));
   const colSize = cols.map(() => 0);
   for (const c of p.cases) {
     const col = colOfCase(c.id);
@@ -270,13 +323,18 @@ export function matrix(p: Project, codeIds: string[] | undefined, by: 'case' | s
   codes.forEach((code, i) => {
     const seen = cols.map(() => new Set<string>());
     for (const [doc, s] of reg.get(code) ?? []) {
-      const cs = caseOf.get(doc);
-      if (!cs) continue;
-      const col = colOfCase(cs);
-      const j = col === null ? undefined : colIndex.get(col);
-      if (j === undefined) continue;
-      cells[i][j] += s.length;
-      seen[j].add(cs);
+      // A passage in which several people speak counts for each of them, but once in a column
+      for (const [a, b] of s) {
+        const hit = new Set<number>();
+        for (const c of casesIn(p, doc, a, b)) {
+          const col = colOfCase(c.id);
+          const j = col === null ? undefined : colIndex.get(col);
+          if (j === undefined) continue;
+          hit.add(j);
+          seen[j].add(c.id);
+        }
+        for (const j of hit) cells[i][j]++;
+      }
     }
     seen.forEach((s, j) => (casesWith[i][j] = s.size));
   });
@@ -388,6 +446,38 @@ export function agreement(p: Project, coderA: string, coderB: string, o: { codes
   return { coderA, coderB, docs: docs.map((d) => d.id), leftOut, perCode, overall };
 }
 
+export interface Difference {
+  doc: string;
+  start: number;
+  end: number;
+  /** Who coded this stretch while the other did not */
+  only: 'A' | 'B';
+}
+/** Stretches of text that one coder coded with a code and the other did not: what to talk about. */
+export function differences(p: Project, code: string, coderA: string, coderB: string, docs: string[]): Difference[] {
+  const out: Difference[] = [];
+  const minus = (a: [number, number][], b: [number, number][]) => {
+    const r: [number, number][] = [];
+    for (const [s, e] of a) {
+      let at = s;
+      for (const [x, y] of b) {
+        if (y <= at || x >= e) continue;
+        if (x > at) r.push([at, x]);
+        at = Math.max(at, y);
+      }
+      if (at < e) r.push([at, e]);
+    }
+    return r;
+  };
+  for (const doc of docs) {
+    const text = p.documents.find((d) => d.id === doc)?.text ?? '';
+    const of = (u: string) => union(p.codings.filter((k) => k.doc === doc && k.code === code && k.user === u && k.status === 'confirmed').map((k) => [k.start, k.end] as [number, number]));
+    const [a, b] = [of(coderA), of(coderB)];
+    for (const [only, l] of [['A', minus(a, b)], ['B', minus(b, a)]] as const) for (const [start, end] of l) if (/[\p{L}\p{N}]/u.test(text.slice(start, end))) out.push({ doc, start, end, only });
+  }
+  return out.sort((x, y) => docs.indexOf(x.doc) - docs.indexOf(y.doc) || x.start - y.start);
+}
+
 /** Landis & Koch (1977) words for a kappa. */
 export function kappaWord(k: number | null): { en: string; zh: string } {
   if (k === null) return { en: 'undefined', zh: '无法计算' };
@@ -418,32 +508,18 @@ export interface WordCount {
   docs: number;
 }
 
-/** Word counts (words of at least `minLength` characters; common words left out). Chinese is split into words. */
-/** Speaker labels at the start of a line in a transcript ("Interviewer:", "P3:", "小林："). */
-const SPEAKER = /^[ \t]*[^\n:：]{1,24}[:：][ \t]*/gm;
-
-/** Speaker labels at the start of paragraphs ("Interviewer:"), with the number of turns; labels used once are ignored. */
-export function speakers(p: Project): { name: string; turns: number }[] {
-  const n = new Map<string, number>();
-  for (const d of p.documents) for (const m of d.text.matchAll(SPEAKER)) {
-    const k = m[0].replace(/[:：]\s*$/, '').trim();
-    n.set(k, (n.get(k) ?? 0) + 1);
-  }
-  return [...n].filter(([, c]) => c > 1).map(([name, turns]) => ({ name, turns })).sort((a, b) => b.turns - a.turns);
-}
-
-/** The same text with one speaker's turns (up to the next label) blanked, so that positions stay the same. */
-function withoutSpeaker(text: string, who: string, known: Set<string>): string {
+/** The same text with spans blanked, so that positions stay the same. */
+function blank(text: string, spans: [number, number][]): string {
   let out = '';
-  let skip = false;
-  for (const line of text.split(/(?<=\n)/)) {
-    const m = line.match(/^[ \t]*([^\n:：]{1,24})[:：]/);
-    if (m && known.has(m[1].trim())) skip = m[1].trim() === who;
-    out += skip ? line.replace(/[^\n]/g, ' ') : line;
+  let at = 0;
+  for (const [a, b] of spans) {
+    out += text.slice(at, a) + text.slice(a, b).replace(/[^\n]/g, ' ');
+    at = b;
   }
-  return out;
+  return out + text.slice(at);
 }
 
+/** Word counts (words of at least `minLength` characters; common words left out). Chinese is split into words. */
 export function wordFrequency(p: Project, o: { withoutSpeaker?: string; docs?: string[]; code?: string; minLength?: number; top?: number; stopwords?: boolean; speakers?: boolean } = {}): WordCount[] {
   const minLength = o.minLength ?? 2;
   const top = o.top ?? 100;
@@ -451,17 +527,14 @@ export function wordFrequency(p: Project, o: { withoutSpeaker?: string; docs?: s
   const counts = new Map<string, { count: number; docs: Set<string> }>();
   const docs = o.docs?.length ? p.documents.filter((d) => o.docs!.includes(d.id)) : p.documents;
   const codeSet = o.code ? descendants(p, o.code) : null;
-  const known = new Set(o.withoutSpeaker ? speakers(p).map((x) => x.name) : []);
-  if (o.withoutSpeaker) known.add(o.withoutSpeaker);
   for (const d of docs) {
-    const full = o.withoutSpeaker ? withoutSpeaker(d.text, o.withoutSpeaker, known) : d.text;
+    // Leave out speaker labels unless asked (they would top the list), and all turns of one speaker if wanted
+    const full = blank(d.text, turnsOf(p, d.id).flatMap((t): [number, number][] => (t.name === o.withoutSpeaker ? [[t.start, t.end]] : o.speakers ? [] : [[t.start, t.text]])));
     let texts: string[];
     if (codeSet) {
       const spans = union(p.codings.filter((k) => k.doc === d.id && codeSet.has(k.code) && k.status === 'confirmed').map((k) => [k.start, k.end] as [number, number]));
       texts = spans.map(([a, b]) => full.slice(a, b));
     } else texts = [full];
-    // Leave out speaker labels unless asked (they would top the list)
-    if (!o.speakers) texts = texts.map((t) => t.replace(SPEAKER, (m) => ' '.repeat(m.length)));
     for (const t of texts) {
       const zh = /[\u3400-\u9fff]/.test(t);
       const seg = new Intl.Segmenter(zh ? 'zh' : 'en', { granularity: 'word' });
@@ -483,6 +556,62 @@ export function wordFrequency(p: Project, o: { withoutSpeaker?: string; docs?: s
     .map(([word, e]) => ({ word, count: e.count, docs: e.docs.size }))
     .sort((a, b) => b.count - a.count || a.word.localeCompare(b.word))
     .slice(0, top);
+}
+
+// ---------- Text search ----------
+
+export interface Found {
+  doc: string;
+  docName: string;
+  caseName: string | null;
+  speakers: string[];
+  start: number;
+  end: number;
+  before: string;
+  text: string;
+  after: string;
+  /** Codes at this place */
+  codes: string[];
+}
+
+/** Every place where a word or phrase occurs, with its context (keyword in context). Differences of case and spacing do not matter. */
+export function searchText(p: Project, query: string, o: { wholeWords?: boolean; docs?: string[]; context?: number; limit?: number } = {}): { total: number; docs: number; hits: Found[] } {
+  const q = query.normalize('NFC').trim().replace(/\s+/g, ' ');
+  if (!q) return { total: 0, docs: 0, hits: [] };
+  const esc = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+').replace(/['’‘]/g, "['’‘]").replace(/["“”]/g, '["“”]');
+  // Scripts without spaces have no word boundaries to look at
+  const edge = (c: string) => /[\p{L}\p{N}]/u.test(c) && !/[\u3040-\u30ff\u3400-\u9fff\u0e00-\u0e7f]/.test(c);
+  const re = new RegExp(`${o.wholeWords && edge([...q][0]) ? '(?<![\\p{L}\\p{N}])' : ''}${esc}${o.wholeWords && edge([...q].at(-1)!) ? '(?![\\p{L}\\p{N}])' : ''}`, 'giu');
+  const context = o.context ?? 70;
+  const limit = o.limit ?? 1000;
+  const hits: Found[] = [];
+  let total = 0;
+  const docs = new Set<string>();
+  for (const d of p.documents) {
+    if (o.docs?.length && !o.docs.includes(d.id)) continue;
+    for (const m of d.text.matchAll(re)) {
+      total++;
+      docs.add(d.id);
+      if (hits.length >= limit) continue;
+      const start = m.index;
+      const end = start + m[0].length;
+      const from = Math.max(d.text.lastIndexOf('\n', start - 1) + 1, start - context);
+      const nl = d.text.indexOf('\n', end);
+      hits.push({
+        doc: d.id,
+        docName: d.name,
+        caseName: casesIn(p, d.id, start, end).map((c) => c.name).join(', ') || null,
+        speakers: speakersIn(p, d.id, start, end),
+        start,
+        end,
+        before: start ? d.text.slice(from, start) : '',
+        text: m[0],
+        after: d.text.slice(end, Math.min(nl < 0 ? d.text.length : nl, end + context)),
+        codes: [...new Set(p.codings.filter((k) => k.doc === d.id && k.status === 'confirmed' && k.start < end && k.end > start).map((k) => k.code))],
+      });
+    }
+  }
+  return { total, docs: docs.size, hits };
 }
 
 // ---------- Overview ----------

@@ -11,7 +11,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { readFileSync, statSync } from 'node:fs';
 import { basename, extname, isAbsolute } from 'node:path';
-import { APP_VERSION, UserError, asUserError, emptyProject, codePath, codeTree, caseOfDoc, findCode, findDoc, mergeChanges, now, applyChange, type Project, type Change, type User, type MemoTarget } from '../core/model.ts';
+import { APP_VERSION, UserError, asUserError, emptyProject, codePath, codeTree, findCode, findDoc, mergeChanges, now, applyChange, type Project, type Change, type User, type MemoTarget } from '../core/model.ts';
+import { bySpeaker, casesIn, casesOfDoc, speakerCases, speakers, speakersIn } from '../core/speakers.ts';
 import * as ops from '../core/ops.ts';
 import * as A from '../core/analysis.ts';
 import { paragraphs, paragraphAt } from '../core/paragraphs.ts';
@@ -31,11 +32,14 @@ export function createMcpServer(store: Store): McpServer {
         'Access: a project is visible to you only if the researcher switched on AI access for it in Qualsmith. list_projects shows which ones.',
         'Coding: you can only SUGGEST codings (suggest_codings). Quote the passage exactly as it appears in read_document and give a short reason that a reader can check. The researcher accepts or rejects each suggestion in Qualsmith. Never claim a suggestion is part of the analysis until it is accepted.',
         'Work in small batches (one document or one code at a time), use the researcher\'s codebook and its definitions (list_codes), and only create new codes when the researcher asked for inductive coding.',
+        'Focus groups: a passage belongs to the person who speaks, once each speaker has a case (set_cases with speakers). Until then do not say who said something by the name of the case alone; look at the speaker label.',
         'Typical flow: list_projects → project_overview → list_codes → read_document → suggest_codings → (researcher reviews) → get_coded_segments / code_frequencies / coder_agreement → export.',
         'Do not invent quotes, participants or counts: everything you report must come from these tools. When summarising, cite document names and paragraph numbers.',
       ].join('\n'),
     },
   );
+  /** Unknown arguments are refused, so that a misspelt option is not ignored in silence. */
+  const tool = (name: string, def: { title: string; description: string; inputSchema: z.ZodRawShape; annotations?: { readOnlyHint?: boolean } }, fn: (a: any) => Promise<any>) => server.registerTool(name, { ...def, inputSchema: z.strictObject(def.inputSchema) } as any, fn as any);
   const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data, null, 1) }] });
   const fail = (e: unknown) => {
     const err = asUserError(e);
@@ -115,6 +119,20 @@ export function createMcpServer(store: Store): McpServer {
     if (!u) throw new UserError(`No coder "${ref}". Coders: ${p.users.map((x) => `${x.name}${x.kind === 'ai' ? ' (AI)' : ''}`).join(', ')}.`);
     return u;
   };
+  /** Whose words a document holds: one case, or a case for each speaker. */
+  const whose = (p: Project, d: string) => {
+    const all = speakers(p, d);
+    const by = speakerCases(p, d);
+    return {
+      case: casesOfDoc(p, d).map((c) => c.name).join(', ') || null,
+      ...(all.length ? { speakers: Object.fromEntries(all.map((s) => [s.name, by.get(s.name)?.name ?? (bySpeaker(p, d) ? 'no case' : `${s.turns} turns`)])) } : {}),
+    };
+  };
+  const caseRef = (p: Project, ref: string) => {
+    const c = p.cases.find((x) => x.id === ref) ?? p.cases.find((x) => x.name.toLowerCase() === ref.trim().toLowerCase());
+    if (!c) throw new UserError(`No case "${ref}". Cases: ${p.cases.slice(0, 60).map((x) => x.name).join(', ') || 'none'}.`);
+    return c;
+  };
   const attrFilter = (p: Project, attributes?: Record<string, string | string[]>) => {
     if (!attributes) return undefined;
     const out: Record<string, string[]> = {};
@@ -130,7 +148,7 @@ export function createMcpServer(store: Store): McpServer {
 
   // ---------- projects ----------
 
-  server.registerTool(
+  tool(
     'list_projects',
     {
       title: 'List projects',
@@ -144,7 +162,7 @@ export function createMcpServer(store: Store): McpServer {
     })),
   );
 
-  server.registerTool(
+  tool(
     'create_project',
     {
       title: 'Create project',
@@ -160,7 +178,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'project_overview',
     {
       title: 'Project overview',
@@ -175,7 +193,7 @@ export function createMcpServer(store: Store): McpServer {
         name: p.name,
         description: p.description,
         ...o,
-        documents: p.documents.map((d) => ({ name: d.name, case: caseOfDoc(p, d.id)?.name ?? null, characters: d.text.length, paragraphs: paragraphs(d.text).length, codings: p.codings.filter((k) => k.doc === d.id && k.status === 'confirmed').length })),
+        documents: p.documents.map((d) => ({ name: d.name, ...whose(p, d.id), characters: d.text.length, paragraphs: paragraphs(d.text).length, codings: p.codings.filter((k) => k.doc === d.id && k.status === 'confirmed').length })),
         attributes: p.variables.map((v) => ({ name: v.name, type: v.type, values: [...new Set(p.cases.map((c) => c.values[v.id]).filter(Boolean))].slice(0, 30) })),
         cases: p.cases.length,
       };
@@ -184,7 +202,7 @@ export function createMcpServer(store: Store): McpServer {
 
   // ---------- documents ----------
 
-  server.registerTool(
+  tool(
     'import_documents',
     {
       title: 'Import documents',
@@ -232,7 +250,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'list_documents',
     {
       title: 'List documents',
@@ -244,7 +262,7 @@ export function createMcpServer(store: Store): McpServer {
       const { p } = open(project);
       return p.documents.map((d) => ({
         name: d.name,
-        case: caseOfDoc(p, d.id)?.name ?? null,
+        ...whose(p, d.id),
         paragraphs: paragraphs(d.text).length,
         characters: d.text.length,
         codings: p.codings.filter((k) => k.doc === d.id && k.status === 'confirmed').length,
@@ -253,7 +271,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'read_document',
     {
       title: 'Read document',
@@ -293,11 +311,11 @@ export function createMcpServer(store: Store): McpServer {
         out.push(item);
       }
       const last = out[out.length - 1]?.n ?? from - 1;
-      return { document: d.name, case: caseOfDoc(p, d.id)?.name ?? null, paragraphs_total: paras.length, paragraphs: out, ...(last < paras.length ? { next_from: last + 1 } : { end: true }) };
+      return { document: d.name, ...whose(p, d.id), paragraphs_total: paras.length, paragraphs: out, ...(last < paras.length ? { next_from: last + 1 } : { end: true }) };
     }),
   );
 
-  server.registerTool(
+  tool(
     'search_text',
     {
       title: 'Search text',
@@ -320,7 +338,7 @@ export function createMcpServer(store: Store): McpServer {
         throw new UserError('The regular expression is not valid.');
       }
       const docs = documents?.length ? documents.map((r) => doc(p, r)) : p.documents;
-      const hits: { document: string; paragraph: number; match: string; context: string }[] = [];
+      const hits: { document: string; paragraph: number; case?: string; speaker?: string; match: string; context: string }[] = [];
       let total = 0;
       for (const d of docs) {
         const paras = paragraphs(d.text);
@@ -333,7 +351,9 @@ export function createMcpServer(store: Store): McpServer {
           const para = paras.find((x) => x.start <= s && s < x.end) ?? { start: 0, end: d.text.length };
           const a = Math.max(para.start, s - 120);
           const b = Math.min(para.end, s + m[0].length + 120);
-          hits.push({ document: d.name, paragraph: paragraphAt(paras, s), match: m[0], context: `${a > para.start ? '…' : ''}${d.text.slice(a, b)}${b < para.end ? '…' : ''}` });
+          const who = casesIn(p, d.id, s, s + m[0].length).map((c) => c.name).join(', ');
+          const voice = speakersIn(p, d.id, s, s + m[0].length).join(', ');
+          hits.push({ document: d.name, paragraph: paragraphAt(paras, s), ...(who ? { case: who } : {}), ...(voice ? { speaker: voice } : {}), match: m[0], context: `${a > para.start ? '…' : ''}${d.text.slice(a, b)}${b < para.end ? '…' : ''}` });
         }
       }
       return { total, shown: hits.length, results: hits };
@@ -342,7 +362,7 @@ export function createMcpServer(store: Store): McpServer {
 
   // ---------- codebook ----------
 
-  server.registerTool(
+  tool(
     'list_codes',
     {
       title: 'List codes',
@@ -361,7 +381,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'create_codes',
     {
       title: 'Create codes',
@@ -392,7 +412,7 @@ export function createMcpServer(store: Store): McpServer {
     ),
   );
 
-  server.registerTool(
+  tool(
     'update_code',
     {
       title: 'Update code',
@@ -412,7 +432,7 @@ export function createMcpServer(store: Store): McpServer {
 
   // ---------- suggestions ----------
 
-  server.registerTool(
+  tool(
     'suggest_codings',
     {
       title: 'Suggest codings',
@@ -455,7 +475,7 @@ export function createMcpServer(store: Store): McpServer {
     ),
   );
 
-  server.registerTool(
+  tool(
     'list_suggestions',
     {
       title: 'List suggestions',
@@ -479,7 +499,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'review_suggestions',
     {
       title: 'Review suggestions',
@@ -504,7 +524,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'suggestion_history',
     {
       title: 'Suggestion history',
@@ -534,22 +554,24 @@ export function createMcpServer(store: Store): McpServer {
   const filterShape = {
     attributes: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional().describe('Only cases with these attribute values, e.g. {"Gender": "Female"} or {"School": ["A", "B"]}'),
     coders: z.array(z.string()).optional().describe('Only codings by these coders (names)'),
+    cases: z.array(z.string()).optional().describe('Only these cases (names); in a focus group only their own words'),
     documents: z.array(z.string()).optional(),
     include_suggestions: z.boolean().optional().describe('Also count unreviewed AI suggestions (default false)'),
   };
-  type FilterArgs = { attributes?: Record<string, string | string[]>; coders?: string[]; documents?: string[]; include_suggestions?: boolean };
+  type FilterArgs = { cases?: string[]; attributes?: Record<string, string | string[]>; coders?: string[]; documents?: string[]; include_suggestions?: boolean };
   const filterOf = (p: Project, a: FilterArgs): A.Filter => ({
+    cases: a.cases?.map((c) => caseRef(p, c).id),
     attributes: attrFilter(p, a.attributes),
     users: a.coders?.map((c) => userRef(p, c).id),
     docs: a.documents?.map((d) => doc(p, d).id),
     suggestions: a.include_suggestions,
   });
 
-  server.registerTool(
+  tool(
     'get_coded_segments',
     {
       title: 'Get coded segments',
-      description: 'All passages coded with a code (and its subcodes unless include_subcodes is false), with document, case, paragraph, coders and memo. Use this to quote participants accurately.',
+      description: 'All passages coded with a code (and its subcodes unless include_subcodes is false), with document, case, speaker, paragraph, coders and memo. Overlapping codings of the same code are one passage, whoever made them. In a focus group the case is the person who speaks. Use this to quote participants accurately.',
       inputSchema: { project: projectArg, code: z.string(), include_subcodes: z.boolean().optional(), max_results: z.number().int().min(1).max(1000).optional(), ...filterShape },
       annotations: { readOnlyHint: true },
     },
@@ -565,13 +587,15 @@ export function createMcpServer(store: Store): McpServer {
         segments: segs.slice(0, a.max_results ?? 200).map((s) => ({
           document: s.docName,
           case: s.caseName,
+          ...(s.speakers.length ? { speaker: s.speakers.join(', ') } : {}),
           paragraph: paragraphAt(paragraphs(docs.get(s.doc)!.text), s.start),
           code: s.codePath,
           text: s.text,
           coders: s.coders,
+          ...(s.differ ? { note: 'the coders marked it with different limits; the text is all of it' } : {}),
           ...(s.status === 'suggested' ? { unreviewed_suggestion: true } : {}),
           ...(() => {
-            const kk = p.codings.find((x) => x.id === s.coding);
+            const kk = p.codings.find((x) => s.codings.includes(x.id) && x.reviewedBy);
             return kk?.reviewedBy ? { accepted_by: p.users.find((u) => u.id === kk.reviewedBy)?.name } : {};
           })(),
           ...(s.memo ? { memo: s.memo } : {}),
@@ -580,7 +604,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'code_frequencies',
     {
       title: 'Code frequencies',
@@ -595,7 +619,8 @@ export function createMcpServer(store: Store): McpServer {
       const fr = A.frequencies(p, f);
       const docsIn = A.docsMatching(p, f);
       const out: Record<string, unknown> = {
-        cases_total: p.cases.filter((c) => c.docs.some((d) => docsIn.has(d))).length,
+        cases_total: p.cases.filter((c) => (c.docs.some((d) => docsIn.has(d)) || c.speakers.some((x) => docsIn.has(x.doc))) && (!f.cases?.length || f.cases.includes(c.id)) && Object.entries(f.attributes ?? {}).every(([k, v]) => !v.length || v.includes(c.values[k] ?? ''))).length,
+        counting: 'Overlapping codings of one code are one passage, whoever made them; with subcodes the passages of each are added.',
         documents_total: docsIn.size,
         codes: fr.map((x) => ({ code: x.path, segments: x.segments, documents: x.documents, cases: x.cases, segments_with_subcodes: x.segmentsWithChildren, cases_with_subcodes: x.casesWithChildren })),
       };
@@ -613,11 +638,11 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'codes_by_case',
     {
       title: 'Codes by case',
-      description: 'For each case (participant): the codes coded in their documents and how many passages, including subcodes under their parents. Answers "which themes does each participant mention?".',
+      description: 'For each case (participant): the codes in their documents (in a focus group: in their own turns) and how many passages, including subcodes under their parents. Answers "which themes does each participant mention?".',
       inputSchema: { project: projectArg, codes: z.array(z.string()).optional(), ...filterShape },
       annotations: { readOnlyHint: true },
     },
@@ -632,7 +657,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'co_occurrence',
     {
       title: 'Code co-occurrence',
@@ -652,7 +677,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'coder_agreement',
     {
       title: 'Coder agreement',
@@ -692,7 +717,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'word_frequency',
     {
       title: 'Word frequency',
@@ -720,7 +745,7 @@ export function createMcpServer(store: Store): McpServer {
     return { kind: 'case', id: c.id };
   };
 
-  server.registerTool(
+  tool(
     'write_memo',
     {
       title: 'Write memo',
@@ -735,7 +760,7 @@ export function createMcpServer(store: Store): McpServer {
     ),
   );
 
-  server.registerTool(
+  tool(
     'list_memos',
     {
       title: 'List memos',
@@ -762,18 +787,18 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'set_cases',
     {
       title: 'Set cases and attributes',
-      description: 'Create or update cases (usually one per participant) with their documents and attributes (e.g. {"Gender": "Female", "Age": "34"}). Only use information the researcher gave you.',
+      description: 'Create or update cases (usually one per participant) with their documents and attributes (e.g. {"Gender": "Female", "Age": "34"}). In a transcript with several participants (focus group) do not give the document to one person: give each case its speaker label with speakers, so that every passage counts for the one who said it. list_documents shows the labels. Only use information the researcher gave you.',
       inputSchema: {
         project: projectArg,
-        cases: z.array(z.object({ name: z.string().min(1).max(200), documents: z.array(z.string()).optional(), attributes: z.record(z.string(), z.union([z.string(), z.number()])).optional() })).min(1).max(1000),
+        cases: z.array(z.object({ name: z.string().min(1).max(200), documents: z.array(z.string()).optional(), speakers: z.array(z.strictObject({ document: z.string(), speaker: z.string().describe('Label in the transcript, e.g. "P3"') })).optional(), attributes: z.record(z.string(), z.union([z.string(), z.number()])).optional() })).min(1).max(1000),
         assistant_name: assistantArg,
       },
     },
-    wrap((a: { project: string; cases: { name: string; documents?: string[]; attributes?: Record<string, string | number> }[]; assistant_name?: string }) =>
+    wrap((a: { project: string; cases: { name: string; documents?: string[]; speakers?: { document: string; speaker: string }[]; attributes?: Record<string, string | number> }[]; assistant_name?: string }) =>
       aiWrite(a.project, a.assistant_name, (p) => {
         let cur = p;
         let change: Change = {};
@@ -789,7 +814,15 @@ export function createMcpServer(store: Store): McpServer {
             const r = ops.upsertCase(cur, { name: c.name, docs: c.documents?.map((d) => doc(cur, d).id), values });
             cur = applyChange(cur, r.change).project;
             change = mergeChanges(change, r.change);
-            return { case: r.kase.name, ok: true, documents: r.kase.docs.map((d) => cur.documents.find((x) => x.id === d)?.name) };
+            for (const s of c.speakers ?? []) {
+              const ch = ops.assignSpeaker(cur, doc(cur, s.document).id, s.speaker, { id: r.kase.id });
+              cur = applyChange(cur, ch).project;
+              change = mergeChanges(change, ch);
+            }
+            const kase = cur.cases.find((x) => x.id === r.kase.id)!;
+            const groups = c.documents?.length ? ops.groupDocuments(cur).filter((g) => kase.docs.includes(g.doc.id)) : [];
+            const nameOf = (d: string) => cur.documents.find((x) => x.id === d)?.name;
+            return { case: kase.name, ok: true, documents: kase.docs.map(nameOf), ...(kase.speakers.length ? { speaks_as: kase.speakers.map((s) => ({ document: nameOf(s.doc), speaker: s.name })) } : {}), ...(groups.length ? { warning: `Several people speak in ${groups.map((g) => `${g.doc.name} (${g.people.join(', ')})`).join('; ')}: the whole document now counts for ${kase.name}. Use speakers instead.` } : {}) };
           } catch (e) {
             return { case: c.name, ok: false, error: asUserError(e).message };
           }
@@ -801,7 +834,7 @@ export function createMcpServer(store: Store): McpServer {
 
   // ---------- export ----------
 
-  server.registerTool(
+  tool(
     'export',
     {
       title: 'Export',
@@ -834,7 +867,7 @@ export function createMcpServer(store: Store): McpServer {
     }),
   );
 
-  server.registerTool(
+  tool(
     'ai_use_statement',
     {
       title: 'AI use statement',

@@ -48,8 +48,13 @@ export function TextInput({ value, onChange, placeholder, autoFocus, className, 
   useEffect(() => {
     if (!focused.current) setV(value);
   }, [value]);
+  const latest = useRef(value);
+  latest.current = value;
   const commit = () => {
-    if (v !== value) onChange(v);
+    if (v === value) return;
+    onChange(v);
+    // A text that was not accepted gives way to the old one
+    setTimeout(() => !focused.current && setV(latest.current), 60);
   };
   return (
     <input
@@ -332,6 +337,7 @@ let toastId = 0;
 const toastListeners = new Set<(t: ToastItem[]) => void>();
 let toasts: ToastItem[] = [];
 export function toast(text: string, kind: 'error' | 'info' = 'info', action?: ToastItem['action']) {
+  if (toasts.some((x) => x.text === text && !action)) return;
   const item = { id: ++toastId, text, kind, action };
   toasts = [...toasts, item].slice(-4);
   toastListeners.forEach((f) => f(toasts));
@@ -339,6 +345,11 @@ export function toast(text: string, kind: 'error' | 'info' = 'info', action?: To
     toasts = toasts.filter((x) => x.id !== item.id);
     toastListeners.forEach((f) => f(toasts));
   }, kind === 'error' ? 8000 : 5000);
+}
+/** Messages about what was just done are out of place on the next page. */
+export function clearToasts() {
+  toasts = toasts.filter((x) => x.kind === 'error' || x.action);
+  toastListeners.forEach((f) => f(toasts));
 }
 export function Toasts() {
   const [items, setItems] = useState<ToastItem[]>([]);

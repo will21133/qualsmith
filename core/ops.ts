@@ -23,6 +23,7 @@ import {
   type MemoTarget,
   type Variable,
 } from './model.ts';
+import { speakerCases, speakers } from './speakers.ts';
 
 const cleanName = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, LIMITS.name);
 
@@ -68,7 +69,7 @@ export function removeDocuments(p: Project, ids: string[]): Change {
       codings: p.codings.filter((k) => set.has(k.doc)).map((k) => k.id),
       memos: p.memos.filter((m) => m.target.kind === 'document' && set.has(m.target.id ?? '')).map((m) => m.id),
     },
-    upsert: { cases: p.cases.filter((c) => c.docs.some((d) => set.has(d))).map((c) => ({ ...c, docs: c.docs.filter((d) => !set.has(d)) })) },
+    upsert: { cases: p.cases.filter((c) => c.docs.some((d) => set.has(d)) || c.speakers.some((s) => set.has(s.doc))).map((c) => ({ ...c, docs: c.docs.filter((d) => !set.has(d)), speakers: c.speakers.filter((s) => !set.has(s.doc)) })) },
   };
 }
 
@@ -372,10 +373,61 @@ export function upsertCase(p: Project, o: { name: string; docs?: string[]; value
   const existing = (o.id && p.cases.find((c) => c.id === o.id)) || p.cases.find((c) => c.name.toLowerCase() === name.toLowerCase());
   const docs = o.docs ?? existing?.docs ?? [];
   for (const d of docs) if (!p.documents.some((x) => x.id === d)) throw new UserError('Document not found.', '找不到这个文档。');
-  const kase: Case = { id: existing?.id ?? newId(), name, docs: [...new Set(docs)], values: { ...(existing?.values ?? {}), ...(o.values ?? {}) } };
+  const kase: Case = { id: existing?.id ?? newId(), name, docs: [...new Set(docs)], speakers: existing?.speakers ?? [], values: { ...(existing?.values ?? {}), ...(o.values ?? {}) } };
   // A document belongs to at most one case
   const others = p.cases.filter((c) => c.id !== kase.id && c.docs.some((d) => kase.docs.includes(d))).map((c) => ({ ...c, docs: c.docs.filter((d) => !kase.docs.includes(d)) }));
   return { kase, change: { upsert: { cases: [kase, ...others] } } };
+}
+
+/** Give the turns of a speaker to a case: an existing one (id), a new one (`name`), or nobody. */
+export function assignSpeaker(p: Project, doc: string, speaker: string, to: { id: string } | { name: string } | null): Change {
+  if (!speakers(p, doc).some((s) => s.name === speaker)) throw new UserError(`No speaker “${speaker}” in this document. Speakers: ${speakers(p, doc).map((s) => s.name).join(', ') || 'none found'}.`, `这份文档里没有发言人“${speaker}”。已识别的发言人：${speakers(p, doc).map((s) => s.name).join('、') || '无'}。`);
+  const free = p.cases.filter((c) => c.speakers.some((s) => s.doc === doc && s.name === speaker)).map((c) => ({ ...c, speakers: c.speakers.filter((s) => s.doc !== doc || s.name !== speaker) }));
+  if (!to) return { upsert: { cases: free } };
+  const at = (c: Case) => free.find((x) => x.id === c.id) ?? c;
+  let kase: Case | undefined = 'id' in to ? p.cases.find((c) => c.id === to.id) : p.cases.find((c) => c.name.toLowerCase() === cleanName(to.name).toLowerCase());
+  if (!kase && 'id' in to) throw new UserError('Case not found.', '找不到这个个案。');
+  kase ??= { id: newId(), name: cleanName((to as { name: string }).name) || speaker, docs: [], speakers: [], values: {} };
+  const next: Case = { ...at(kase), speakers: [...at(kase).speakers, { doc, name: speaker }] };
+  return { upsert: { cases: [...free.filter((c) => c.id !== next.id), next] } };
+}
+
+/** A case for each speaker of a document; people who have a case already (same name) keep it. The document as a whole then belongs to nobody. */
+export function casesForSpeakers(p: Project, doc: string, names: string[]): Change {
+  let change: Change = { upsert: { cases: p.cases.filter((c) => c.docs.includes(doc)).map((c) => ({ ...c, docs: c.docs.filter((d) => d !== doc) })) } };
+  let cur = applyChange(p, change).project;
+  for (const name of names) {
+    if (cur.cases.some((c) => c.speakers.some((s) => s.doc === doc && s.name === name))) continue;
+    const ch = assignSpeaker(cur, doc, name, { name });
+    cur = applyChange(cur, ch).project;
+    change = mergeChanges(change, ch);
+  }
+  return change;
+}
+
+const ASKS = /^(mod(erator)?|int(erviewer)?|i|iv|facilitator|host|researcher|q|interviewer \d+|moderator \d+|主持人?|访谈者|采访者|访问者|研究者|提问者|访|问)\.?$/i;
+/** Documents in which three or more people speak; `people` are those who do not ask the questions. */
+export function groupDocuments(p: Project): { doc: Doc; people: string[]; free: string[] }[] {
+  return p.documents.flatMap((doc) => {
+    const all = speakers(p, doc.id).map((s) => s.name);
+    const people = all.filter((s) => !ASKS.test(s));
+    if (all.length < 3 || people.length < 2) return [];
+    const has = speakerCases(p, doc.id);
+    return [{ doc, people, free: people.filter((s) => !has.has(s)) }];
+  });
+}
+
+/** Change where a passage starts or ends. */
+export function resizeCoding(p: Project, codingId: string, start: number, end: number): Change {
+  const k = p.codings.find((x) => x.id === codingId);
+  if (!k) throw new UserError('Passage not found.', '找不到这个段落。');
+  const d = p.documents.find((x) => x.id === k.doc)!;
+  const [s, e] = trimSpan(d.text, start, end);
+  if (e <= s) throw new UserError('Select some text first.', '请先选中一段文字。');
+  if (e <= k.start || s >= k.end) throw new UserError('The selected text does not touch this passage. Select its new extent.', '选中的文字和这个段落没有交集。请选中它新的范围。');
+  // Others of the same coder and code that the new extent reaches are joined
+  const same = p.codings.filter((x) => x.id !== k.id && x.doc === k.doc && x.code === k.code && x.user === k.user && x.status === k.status && x.start <= e && x.end >= s);
+  return { upsert: { codings: [{ ...k, start: Math.min(s, ...same.map((x) => x.start)), end: Math.max(e, ...same.map((x) => x.end)) }] }, ...(same.length ? { remove: { codings: same.map((x) => x.id) } } : {}) };
 }
 
 /** One case per document (named after the document), for documents not in a case yet. */
@@ -384,7 +436,7 @@ export function casesForDocuments(p: Project, docIds: string[]): Change {
   let change: Change = {};
   for (const id of docIds) {
     const d = cur.documents.find((x) => x.id === id);
-    if (!d || cur.cases.some((c) => c.docs.includes(id))) continue;
+    if (!d || cur.cases.some((c) => c.docs.includes(id) || c.speakers.some((s) => s.doc === id))) continue;
     let name = d.name.replace(/\.[a-z0-9]+$/i, '').slice(0, LIMITS.name) || 'Case';
     for (let k = 2; cur.cases.some((c) => c.name.toLowerCase() === name.toLowerCase()); k++) name = `${d.name.replace(/\.[a-z0-9]+$/i, '')} (${k})`;
     const r = upsertCase(cur, { name, docs: [id] });
@@ -454,13 +506,25 @@ export function casesFromTable(p: Project, header: string[], rows: string[][]): 
     const free = cur.documents.filter((d) => !cur.cases.some((c) => c.docs.includes(d.id)));
     const docs = existing?.docs.length ? existing.docs : free.filter((d) => nameWithin(d.name.replace(/\.[a-z0-9]+$/i, ''), name)).map((d) => d.id);
     const r = upsertCase(cur, { id: existing?.id, name: existing?.name ?? name, values, docs });
+    cur = applyChange(cur, r.change).project;
+    change = mergeChanges(change, r.change);
+    // A person without a document of their own may speak in a group
+    let speaks = r.kase.speakers.length > 0;
+    if (!docs.length)
+      for (const g of groupDocuments(cur)) {
+        const hit = g.free.filter((s) => s.toLowerCase() === name.toLowerCase());
+        const near = hit.length ? hit : g.free.filter((s) => nameWithin(s, name));
+        if (near.length !== 1) continue;
+        const ch = assignSpeaker(cur, g.doc.id, near[0], { id: r.kase.id });
+        cur = applyChange(cur, ch).project;
+        change = mergeChanges(change, ch);
+        speaks = true;
+      }
     if (existing) matched.push([name, existing.name]);
     else {
       created.push(name);
-      if (!docs.length) withoutDocument.push(name);
+      if (!docs.length && !speaks) withoutDocument.push(name);
     }
-    cur = applyChange(cur, r.change).project;
-    change = mergeChanges(change, r.change);
   }
   // Fix up variable types: numbers if every value is a number
   for (const v of vars) {
@@ -486,6 +550,7 @@ export function writeMemo(p: Project, o: { target: MemoTarget; text: string; tit
     if (!ok) throw new UserError('The memo target was not found.', '找不到备忘所属的对象。');
   }
   const existing = o.id ? p.memos.find((m) => m.id === o.id) : undefined;
+  if (o.text.length > LIMITS.memo) throw new UserError(`A memo can have at most ${LIMITS.memo} characters.`, `备忘最多 ${LIMITS.memo} 个字符。`);
   const memo: Memo = { id: existing?.id ?? newId(), title: (o.title ?? existing?.title ?? '').slice(0, LIMITS.name), text: o.text.slice(0, LIMITS.memo), target: { kind: t.kind, ...(t.kind === 'project' ? {} : { id: t.id }) }, user: existing?.user ?? o.user, modified: now() };
   return { memo, change: { upsert: { memos: [memo] } } };
 }

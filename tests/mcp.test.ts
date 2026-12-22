@@ -225,3 +225,27 @@ test('round 1 fixes: no silent merging, withdrawals are the assistant\'s, honest
   r = await call('code_frequencies', { project: 'Round1', attributes: { Gender: 'Male' } });
   assert.equal(r.data.cases_total, 0);
 });
+
+test('focus group: speakers are listed, get their own cases, and own what they say', async () => {
+  let r = await call('create_project', { name: 'Group', researcher_name: 'Lena' });
+  const text = '[00:01] MOD: What changed?\n[00:05] Leo: Nobody told me why.\n[00:09] Mia: I like the app.\n[00:12] MOD: Why?\n[00:15] Leo: It is chaos.\n[00:20] Mia: I see three weeks ahead.';
+  await call('import_documents', { project: 'Group', texts: [{ name: 'FG1', text }] });
+  r = await call('list_documents', { project: 'Group' });
+  assert.deepEqual(Object.keys(r.data[0].speakers).sort(), ['Leo', 'MOD', 'Mia']);
+  // The whole document for one person: allowed, but not without a warning
+  r = await call('set_cases', { project: 'Group', cases: [{ name: 'Leo', documents: ['FG1'] }] });
+  assert.match(r.text, /Several people speak in FG1/);
+  r = await call('set_cases', { project: 'Group', cases: [{ name: 'Leo', documents: [], speakers: [{ document: 'FG1', speaker: 'Leo' }] }, { name: 'Mia', speakers: [{ document: 'FG1', speaker: 'Mia' }] }, { name: 'X', speakers: [{ document: 'FG1', speaker: 'Xaver' }] }] });
+  assert.deepEqual(r.data.map((x: any) => x.ok), [true, true, false]);
+  assert.match(r.data[2].error, /No speaker “Xaver”.*Leo/);
+  await call('suggest_codings', { project: 'Group', create_missing_codes: true, suggestions: [{ document: 'FG1', quote: 'I see three weeks ahead', code: 'Planning', rationale: 'Foresight.' }] });
+  r = await call('get_coded_segments', { project: 'Group', code: 'Planning', include_suggestions: true });
+  assert.equal(r.data.segments[0].case, 'Mia');
+  r = await call('get_coded_segments', { project: 'Group', code: 'Planning', cases: ['Leo'], include_suggestions: true });
+  assert.equal(r.data.total, 0);
+  r = await call('search_text', { project: 'Group', query: 'chaos' });
+  assert.deepEqual([r.data.results[0].case, r.data.results[0].speaker], ['Leo', 'Leo']);
+  // A misspelt option is refused
+  r = await call('code_frequencies', { project: 'Group', case: ['Leo'] });
+  assert.ok(r.isError && /case/.test(r.text));
+});

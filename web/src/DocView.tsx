@@ -1,8 +1,9 @@
 // Reading and coding a document: highlights, coding stripes in the margin, a popover to code the selected
 // text, and an inspector for the codings at a place, the selected code, or the document.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, X, Trash2, Quote, Search, Sparkles, ChevronUp, ChevronDown, Wand2, FileUp } from 'lucide-react';
-import { codePath, codeTree, caseOfDoc, type Coding, type Project } from '../../core/model.ts';
+import { Check, X, Trash2, Quote, Search, Sparkles, ChevronUp, ChevronDown, Wand2, FileUp, MoveHorizontal } from 'lucide-react';
+import { codePath, codeTree, caseOfDoc, descendants, type Coding, type Project } from '../../core/model.ts';
+import { bySpeaker, speakerCases, speakers, speakersIn, casesIn } from '../../core/speakers.ts';
 import * as ops from '../../core/ops.ts';
 import { paragraphs } from '../../core/paragraphs.ts';
 import { useCtx } from './Workspace.tsx';
@@ -41,7 +42,7 @@ const hexA = (hex: string, a: number) => {
 
 export function DocView({ onImport }: { onImport: () => void }) {
   const ctx = useCtx();
-  const { p, doc: docId, me, code: selCode, focusSpan, selection, onlyMine, setOnlyMine } = ctx;
+  const { p, doc: docId, me, code: selCode, focusSpan, selection, onlyMine, setOnlyMine, run } = ctx;
   const d = p.documents.find((x) => x.id === docId);
   const textRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -51,6 +52,14 @@ export function DocView({ onImport }: { onImport: () => void }) {
   const [find, setFind] = useState('');
   const [findIdx, setFindIdx] = useState(0);
   const [flash, setFlash] = useState<[number, number] | null>(null);
+  /** The passage whose limits the next selection sets */
+  const [resizing, setResizing] = useState<string | null>(null);
+  useEffect(() => {
+    if (!resizing) return;
+    const f = (e: KeyboardEvent) => e.key === 'Escape' && setResizing(null);
+    window.addEventListener('keydown', f);
+    return () => window.removeEventListener('keydown', f);
+  }, [resizing]);
 
   // Coded from the tree on the left
   useEffect(() => {
@@ -66,6 +75,7 @@ export function DocView({ onImport }: { onImport: () => void }) {
   useEffect(() => {
     setPending(null);
     setAt(null);
+    setResizing(null);
     selection.current = null;
     scrollRef.current?.scrollTo({ top: 0 });
   }, [docId, selection]);
@@ -75,6 +85,8 @@ export function DocView({ onImport }: { onImport: () => void }) {
     return p.codings.filter((k) => k.doc === d.id && (!onlyMine || k.user === me.id) && (showSuggestions || k.status === 'confirmed'));
   }, [p.codings, d, onlyMine, me.id, showSuggestions]);
   const codes = useMemo(() => new Map(p.codes.map((c) => [c.id, c])), [p.codes]);
+  /** The chosen code with its subcodes: these stand out in the text */
+  const selCodes = useMemo(() => (selCode ? descendants(p, selCode) : null), [p, selCode]);
   const users = useMemo(() => new Map(p.users.map((u) => [u.id, u])), [p.users]);
 
   const matches = useMemo(() => {
@@ -135,6 +147,7 @@ export function DocView({ onImport }: { onImport: () => void }) {
     if (!sel || sel.rangeCount === 0) return;
     const r = sel.getRangeAt(0);
     if (r.collapsed) {
+      if (resizing) return;
       // A click: show the codings at this place
       const pos = posOf(r.startContainer, r.startOffset);
       setPending(null);
@@ -153,6 +166,14 @@ export function DocView({ onImport }: { onImport: () => void }) {
     const [s0, e0] = ops.trimSpan(d.text, Math.min(a, b), Math.max(a, b));
     if (e0 <= s0) return;
     const [s, en] = e.altKey ? [s0, e0] : ops.wholeWords(d.text, s0, e0);
+    if (resizing) {
+      if (run(() => ops.resizeCoding(p, resizing, s, en), t('undoResize'))) {
+        setAt({ pos: s, ids: [resizing] });
+        setResizing(null);
+      }
+      sel.removeAllRanges();
+      return;
+    }
     const rect = r.getBoundingClientRect();
     selection.current = { doc: d.id, start: s, end: en };
     setAt(null);
@@ -177,7 +198,7 @@ export function DocView({ onImport }: { onImport: () => void }) {
   }, [findIdx, matches]);
 
   // Coding stripes: measured after layout
-  const [stripes, setStripes] = useState<{ id: string; top: number; height: number; lane: number; color: string; label: string; suggested: boolean }[]>([]);
+  const [stripes, setStripes] = useState<{ id: string; top: number; height: number; lane: number; color: string; label: string; who: string; suggested: boolean }[]>([]);
   const [lanes, setLanes] = useState(0);
   useLayoutEffect(() => {
     const root = textRef.current;
@@ -208,7 +229,7 @@ export function DocView({ onImport }: { onImport: () => void }) {
           const rs = s1.getClientRects();
           const r1 = rs[rs.length - 1] ?? s1.getBoundingClientRect();
           const c = codes.get(k.code);
-          return { id: k.id, top: r0.top - base, height: Math.max(12, r1.bottom - r0.top), color: c?.color ?? '#888', label: c?.name ?? '', suggested: k.status === 'suggested', lane: 0 };
+          return { id: k.id, top: r0.top - base, height: Math.max(12, r1.bottom - r0.top), color: c?.color ?? '#888', label: c?.name ?? '', who: users.get(k.user)?.name ?? '', suggested: k.status === 'suggested', lane: 0 };
         })
         .filter((x): x is NonNullable<typeof x> => !!x)
         .sort((x, y) => x.top - y.top || y.height - x.height);
@@ -226,7 +247,7 @@ export function DocView({ onImport }: { onImport: () => void }) {
     const ro = new ResizeObserver(measure);
     ro.observe(root);
     return () => ro.disconnect();
-  }, [lines, visible, codes, d]);
+  }, [lines, visible, codes, users, d]);
 
   if (!d) {
     return (
@@ -245,6 +266,7 @@ export function DocView({ onImport }: { onImport: () => void }) {
   const laneW = 16;
   // Room for a few stripes from the start, so that lines do not re-wrap with every new code
   const shownLanes = Math.max(5, Math.min(lanes, 10));
+  const several = new Set(visible.map((k) => k.user)).size > 1;
 
   return (
     <div className="docview">
@@ -287,6 +309,14 @@ export function DocView({ onImport }: { onImport: () => void }) {
             </label>
           )}
         </header>
+        {resizing && (
+          <p className="notice">
+            {t('resizeHint')}{' '}
+            <button type="button" className="link" onClick={() => setResizing(null)}>
+              {t('cancel')}
+            </button>
+          </p>
+        )}
         <div className="doc-scroll" ref={scrollRef}>
           <div className="doc-page" style={{ paddingRight: 24 + shownLanes * laneW }}>
             <div className="doc-text" ref={textRef} onMouseUp={onMouseUp} lang="und">
@@ -297,7 +327,7 @@ export function DocView({ onImport }: { onImport: () => void }) {
                   <div key={ln.start} className="line" data-line={ln.start}>
                     {ln.n !== null && <span className="pnum" aria-hidden>{ln.n}</span>}
                     {ln.segs.map((sg) => (
-                      <Piece key={sg.a} sg={sg} text={d.text} p={p} selCode={selCode} pending={pending} flash={flash} matches={matches} findIdx={findIdx} atIds={at?.ids ?? null} />
+                      <Piece key={sg.a} sg={sg} text={d.text} p={p} selCodes={selCodes} pending={pending} flash={flash} matches={matches} findIdx={findIdx} atIds={at?.ids ?? null} />
                     ))}
                   </div>
                 ),
@@ -313,20 +343,21 @@ export function DocView({ onImport }: { onImport: () => void }) {
                     tabIndex={-1}
                     className={`stripe${s.suggested ? ' sug' : ''}${at?.ids.includes(s.id) ? ' on' : ''}`}
                     style={{ top: s.top, height: s.height, left: s.lane * laneW, ['--c' as any]: s.color }}
-                    title={s.label}
+                    title={several ? `${s.label} · ${s.who}` : s.label}
                     onClick={() => {
                       const k = p.codings.find((x) => x.id === s.id);
                       if (k) setAt({ pos: k.start, ids: [k.id] });
                     }}
                   >
-                    <span className="stripe-label">{s.label}</span>
+                    {/* A name that would be cut to a few letters helps nobody: it is in the tooltip */}
+                    {s.height >= Math.min(90, [...s.label].reduce((n, ch) => n + (ch > '\u2fff' ? 10.5 : 5.6), 4)) && <span className="stripe-label">{s.label}</span>}
                   </button>
                 ))}
             </div>
           </div>
         </div>
       </div>
-      <Inspector atCodings={atCodings} onCloseAt={() => setAt(null)} users={users} />
+      <Inspector atCodings={atCodings} onCloseAt={() => setAt(null)} onResize={setResizing} users={users} />
       {pending && (
         <CodePopover
           x={pending.x}
@@ -352,7 +383,7 @@ function Piece({
   sg,
   text,
   p,
-  selCode,
+  selCodes,
   pending,
   flash,
   matches,
@@ -362,7 +393,7 @@ function Piece({
   sg: Seg;
   text: string;
   p: Project;
-  selCode: string | null;
+  selCodes: Set<string> | null;
   pending: { start: number; end: number } | null;
   flash: [number, number] | null;
   matches: [number, number][];
@@ -377,7 +408,7 @@ function Piece({
     // The innermost coding (shortest) gives the colour; more codings → stronger
     const k = conf.reduce((x, y) => (y.end - y.start < x.end - x.start ? y : x));
     const color = p.codes.find((c) => c.id === k.code)?.color ?? '#888';
-    const strong = selCode ? conf.some((x) => x.code === selCode) : true;
+    const strong = selCodes ? conf.some((x) => selCodes.has(x.code)) : true;
     style.background = hexA(color, strong ? Math.min(0.42, 0.18 + 0.08 * (conf.length - 1)) : 0.07);
     cls += ' coded';
   }
@@ -387,7 +418,11 @@ function Piece({
   if (flash && sg.a >= flash[0] && sg.b <= flash[1]) cls += ' flash';
   if (matches.length) {
     const i = matches.findIndex(([a, b]) => sg.a >= a && sg.b <= b);
-    if (i >= 0) cls += i === findIdx % matches.length ? ' match cur' : ' match';
+    if (i >= 0) {
+      cls += i === findIdx % matches.length ? ' match cur' : ' match';
+      // The colour of a code must not hide what was looked for
+      delete style.background;
+    }
   }
   return (
     <span className={cls} style={style} data-s={sg.a}>
@@ -446,7 +481,12 @@ function CodePopover({ x, y, text, onClose, onDone }: { x: number; y: number; te
     const name = text.replace(/\s+/g, ' ').trim().slice(0, 60);
     pick({ kind: 'new', label: name });
   };
-  const top = Math.min(y, window.innerHeight - 330);
+  // Measured, so that the last line is never cut off
+  const [h, setH] = useState(360);
+  useLayoutEffect(() => {
+    if (ref.current) setH(ref.current.offsetHeight);
+  }, [options.length]);
+  const top = Math.max(8, Math.min(y, window.innerHeight - h - 12));
   return (
     <div
       className="popover code-pop"
@@ -494,7 +534,7 @@ function CodePopover({ x, y, text, onClose, onDone }: { x: number; y: number; te
 
 // ---------- Inspector ----------
 
-function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onCloseAt: () => void; users: Map<string, { name: string; kind: string }> }) {
+function Inspector({ atCodings, onCloseAt, onResize, users }: { atCodings: Coding[]; onCloseAt: () => void; onResize: (id: string) => void; users: Map<string, { name: string; kind: string }> }) {
   const ctx = useCtx();
   const { p: full, doc: docId, code: selCode, setCode, run, me, openDoc, onlyMine } = ctx;
   // Blind coding: the other coder's work is neither listed nor counted
@@ -510,7 +550,7 @@ function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onClo
           </button>
         </header>
         {atCodings.map((k) => (
-          <CodingCard key={k.id} k={k} users={users} />
+          <CodingCard key={k.id} k={k} users={users} onResize={onResize} />
         ))}
       </aside>
     );
@@ -518,7 +558,9 @@ function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onClo
   if (selCode) {
     const c = p.codes.find((x) => x.id === selCode);
     if (c) {
-      const here = p.codings.filter((k) => k.doc === d.id && k.code === c.id).sort((a, b) => a.start - b.start);
+      const family = descendants(p, c.id);
+      const here = p.codings.filter((k) => k.doc === d.id && family.has(k.code)).sort((a, b) => a.start - b.start);
+      const codeMemo = p.memos.find((m) => m.target.kind === 'code' && m.target.id === c.id);
       return (
         <aside className="inspector">
           <header className="insp-head">
@@ -530,7 +572,16 @@ function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onClo
           </header>
           <label className="field">
             <span>{t('definition')}</span>
-            <Textarea value={c.description} placeholder={t('definitionHint')} onCommit={(v) => run(() => ops.updateCode(p, c.id, { description: v }), t('undoEditCode'))} />
+            <Textarea key={c.id} value={c.description} placeholder={t('definitionHint')} onCommit={(v, key) => run(() => ops.updateCode(p, c.id, { description: v }), t('undoEditCode'), key)} />
+          </label>
+          <label className="field">
+            <span>{t('memoOnCode')}</span>
+            <Textarea
+              key={c.id}
+              value={codeMemo?.text ?? ''}
+              placeholder={t('memoCodeHint')}
+              onCommit={(v, key) => run(() => (v.trim() || codeMemo ? ops.writeMemo(p, { id: codeMemo?.id, target: { kind: 'code', id: c.id }, text: v, user: me.id }).change : null), t('undoMemo'), key)}
+            />
           </label>
           <h4>{t('inThisDoc', { n: here.length })}</h4>
           <ul className="mini-list">
@@ -538,6 +589,7 @@ function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onClo
               <li key={k.id}>
                 <button type="button" className="mini-quote" onClick={() => openDoc(d.id, [k.start, k.end])}>
                   {k.status === 'suggested' && <Sparkles size={11} className="ai-ico" />}
+                  {k.code !== c.id && <span className="tag">{p.codes.find((x) => x.id === k.code)?.name}</span>}
                   {k.end - k.start > 160 ? d.text.slice(k.start, k.start + 160).trimEnd() + '…' : d.text.slice(k.start, k.end)}
                 </button>
               </li>
@@ -550,6 +602,9 @@ function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onClo
   }
   // The document: case, attributes, memo, codes used
   const kase = caseOfDoc(p, d.id);
+  const voices = speakers(p, d.id);
+  const split = bySpeaker(p, d.id);
+  const group = ops.groupDocuments(p).find((g) => g.doc.id === d.id);
   const memo = p.memos.find((m) => m.target.kind === 'document' && m.target.id === d.id);
   const used = new Map<string, number>();
   for (const k of p.codings) if (k.doc === d.id && k.status === 'confirmed') used.set(k.code, (used.get(k.code) ?? 0) + 1);
@@ -558,7 +613,19 @@ function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onClo
       <header className="insp-head">
         <h3>{t('aboutDoc')}</h3>
       </header>
-      <label className="field">
+      {(group || split) && (
+        <div className="field">
+          <span>{t('speakersTitle')}</span>
+          <SpeakerCases doc={d.id} />
+          {!!group?.free.length && (
+            <button type="button" className="btn small" onClick={() => run(() => ops.casesForSpeakers(p, d.id, group.free), t('undoCase'))}>
+              {t('caseForEachSpeaker', { n: group.free.length })}
+            </button>
+          )}
+          {kase && <p className="notice">{t('groupWithCase', { name: kase.name })}</p>}
+        </div>
+      )}
+      {(!(group || split) || kase) && <label className="field">
         <span>{t('case')}</span>
         <select
           className="select"
@@ -581,7 +648,8 @@ function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onClo
           ))}
           <option value="__new">{t('newCaseFromDoc')}</option>
         </select>
-      </label>
+      </label>}
+      {!(group || split) && voices.length > 1 && <p className="muted small">{t('speakersFound', { names: voices.map((x) => x.name).join(', ') })}</p>}
       {kase && p.variables.length > 0 && (
         <dl className="attrs">
           {p.variables.map((v) => (
@@ -595,9 +663,10 @@ function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onClo
       <label className="field">
         <span>{t('docMemo')}</span>
         <Textarea
+          key={d.id}
           value={memo?.text ?? ''}
           placeholder={t('memoHint')}
-          onCommit={(v) => run(() => (v.trim() || memo ? ops.writeMemo(p, { id: memo?.id, target: { kind: 'document', id: d.id }, text: v, user: me.id }).change : null), t('undoMemo'))}
+          onCommit={(v, key) => run(() => (v.trim() || memo ? ops.writeMemo(p, { id: memo?.id, target: { kind: 'document', id: d.id }, text: v, user: me.id }).change : null), t('undoMemo'), key)}
         />
       </label>
       <h4>{t('codesInDoc')}</h4>
@@ -626,7 +695,41 @@ function Inspector({ atCodings, onCloseAt, users }: { atCodings: Coding[]; onClo
   );
 }
 
-function CodingCard({ k, users }: { k: Coding; users: Map<string, { name: string; kind: string }> }) {
+/** Whose words are whose: a case for each speaker of a document. */
+export function SpeakerCases({ doc }: { doc: string }) {
+  const { p, run } = useCtx();
+  const by = speakerCases(p, doc);
+  return (
+    <ul className="speaker-list">
+      {speakers(p, doc).map((s) => (
+        <li key={s.name}>
+          <span className="side-name" title={t('turns', { n: s.turns })}>
+            {s.name}
+          </span>
+          <select
+            className="select tiny"
+            aria-label={`${s.name}: ${t('case')}`}
+            value={by.get(s.name)?.id ?? ''}
+            onChange={(e) => {
+              const v = e.target.value;
+              run(() => ops.assignSpeaker(p, doc, s.name, v === '__new' ? { name: s.name } : v ? { id: v } : null), t('undoCase'));
+            }}
+          >
+            <option value="">{t('noCase')}</option>
+            {!p.cases.some((c) => c.name.toLowerCase() === s.name.toLowerCase()) && <option value="__new">{t('newCaseNamed', { name: s.name })}</option>}
+            {p.cases.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function CodingCard({ k, users, onResize }: { k: Coding; users: Map<string, { name: string; kind: string }>; onResize: (id: string) => void }) {
   const { p, run, me } = useCtx();
   const c = p.codes.find((x) => x.id === k.code);
   const d = p.documents.find((x) => x.id === k.doc)!;
@@ -640,6 +743,7 @@ function CodingCard({ k, users }: { k: Coding; users: Map<string, { name: string
         <strong title={codePath(p, k.code)}>{codePath(p, k.code)}</strong>
       </div>
       <blockquote className="cc-quote">{d.text.slice(k.start, k.end)}</blockquote>
+      {bySpeaker(p, d.id) && <p className="muted small">{t('spokenBy', { name: casesIn(p, d.id, k.start, k.end).map((x) => x.name).join(', ') || speakersIn(p, d.id, k.start, k.end).join(', ') || '—' })}</p>}
       <p className="muted small">
         {k.status === 'suggested' ? (
           <>
@@ -670,10 +774,13 @@ function CodingCard({ k, users }: { k: Coding; users: Map<string, { name: string
             <Textarea
               value={memo?.text ?? ''}
               placeholder={t('memoHint')}
-              onCommit={(v) => run(() => (v.trim() || memo ? ops.writeMemo(p, { id: memo?.id, target: { kind: 'coding', id: k.id }, text: v, user: me.id }).change : null), t('undoMemo'))}
+              onCommit={(v, key) => run(() => (v.trim() || memo ? ops.writeMemo(p, { id: memo?.id, target: { kind: 'coding', id: k.id }, text: v, user: me.id }).change : null), t('undoMemo'), key)}
             />
           </label>
           <div className="cc-actions">
+            <button type="button" className="btn small ghost" onClick={() => onResize(k.id)}>
+              <MoveHorizontal size={13} /> {t('changeLimits')}
+            </button>
             <button type="button" className="btn small ghost danger-text" onClick={() => run(() => ops.removeCodings(p, [k.id]), t('undoUncode'))}>
               <Trash2 size={13} /> {t('removeCoding')}
             </button>
@@ -684,14 +791,42 @@ function CodingCard({ k, users }: { k: Coding; users: Map<string, { name: string
   );
 }
 
-/** A text area that commits on blur. */
-export function Textarea({ value, onCommit, placeholder, rows = 3 }: { value: string; onCommit: (v: string) => void; placeholder?: string; rows?: number }) {
+/** A text area that saves while you type; a text typed in one go is one step for undo. */
+export function Textarea({ value, onCommit, placeholder, rows = 3 }: { value: string; onCommit: (v: string, key: string) => void; placeholder?: string; rows?: number }) {
+  const { s } = useCtx();
   const [v, setV] = useState(value);
   const focused = useRef(false);
   const el = useRef<HTMLTextAreaElement>(null);
+  const key = useRef('');
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // The latest of everything, for the timer and the end of the page
+  const now = useRef({ v, value, onCommit });
+  now.current = { ...now.current, value, onCommit };
   useEffect(() => {
-    if (!focused.current) setV(value);
+    if (!focused.current) ((now.current.v = value), setV(value));
   }, [value]);
+  const save = () => {
+    clearTimeout(timer.current);
+    const x = now.current;
+    if (x.v !== x.value) {
+      try {
+        x.onCommit(x.v, key.current);
+      } catch (e) {
+        toast(errText(e), 'error');
+      }
+    }
+    s.setTyping(false);
+  };
+  const saveNow = useRef(save);
+  saveNow.current = save;
+  useEffect(() => {
+    const f = () => saveNow.current();
+    window.addEventListener('pagehide', f);
+    return () => {
+      window.removeEventListener('pagehide', f);
+      f();
+    };
+  }, []);
   // Grow with the text
   useLayoutEffect(() => {
     const x = el.current;
@@ -706,17 +841,20 @@ export function Textarea({ value, onCommit, placeholder, rows = 3 }: { value: st
       rows={rows}
       value={v}
       placeholder={placeholder}
-      onFocus={() => (focused.current = true)}
-      onChange={(e) => setV(e.target.value)}
+      onFocus={() => {
+        focused.current = true;
+        key.current = `${Date.now()}.${Math.random()}`;
+      }}
+      onChange={(e) => {
+        now.current.v = e.target.value;
+        setV(e.target.value);
+        s.setTyping(true);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => saveNow.current(), 700);
+      }}
       onBlur={() => {
         focused.current = false;
-        if (v !== value) {
-          try {
-            onCommit(v);
-          } catch (e) {
-            toast(errText(e), 'error');
-          }
-        }
+        save();
       }}
     />
   );

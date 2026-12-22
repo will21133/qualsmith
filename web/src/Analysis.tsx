@@ -1,15 +1,16 @@
 // Queries: retrieve segments by code, frequencies, code × case/attribute matrix, co-occurrence,
 // inter-coder agreement, word frequency.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Sparkles, Info, X } from 'lucide-react';
+import { Download, Search, Sparkles, Info, X } from 'lucide-react';
 import { codePath, codeTree } from '../../core/model.ts';
 import * as A from '../../core/analysis.ts';
+import { bySpeaker } from '../../core/speakers.ts';
 import { paragraphs, paragraphAt } from '../../core/paragraphs.ts';
 import { useCtx } from './Workspace.tsx';
 import { t, loc } from './i18n.ts';
 import { Segmented } from './ui.tsx';
 
-type Sub = 'retrieve' | 'freq' | 'matrix' | 'cooc' | 'agree' | 'words';
+type Sub = 'retrieve' | 'search' | 'freq' | 'matrix' | 'cooc' | 'agree' | 'words';
 
 interface Preset {
   attr?: string;
@@ -22,6 +23,8 @@ export function Analysis() {
   const { code, setCode } = useCtx();
   const [sub, setSub] = useState<Sub>(code ? 'retrieve' : 'freq');
   const [preset, setPreset] = useState<Preset>({});
+  const [query, setQuery] = useState('');
+  const [whole, setWhole] = useState(false);
   // A cell of a table opens the passages behind its number
   const openCell = (codeId: string, x: Preset) => {
     setCode(codeId);
@@ -36,6 +39,7 @@ export function Analysis() {
           onChange={(v) => (setPreset({}), setSub(v))}
           options={[
             { value: 'retrieve', label: t('subRetrieve') },
+            { value: 'search', label: t('subSearch') },
             { value: 'freq', label: t('subFreq') },
             { value: 'matrix', label: t('subMatrix') },
             { value: 'cooc', label: t('subCooc') },
@@ -46,11 +50,12 @@ export function Analysis() {
       </div>
       <div className="analysis-body">
         {sub === 'retrieve' && <Retrieve preset={preset} />}
-        {sub === 'freq' && <Frequencies />}
+        {sub === 'search' && <TextSearch query={query} setQuery={setQuery} whole={whole} setWhole={setWhole} />}
+        {sub === 'freq' && <Frequencies onOpen={openCell} />}
         {sub === 'matrix' && <MatrixView onOpen={openCell} />}
         {sub === 'cooc' && <Cooc />}
         {sub === 'agree' && <Agreement />}
-        {sub === 'words' && <Words />}
+        {sub === 'words' && <Words onFind={(w) => (setQuery(w), setWhole(true), setSub('search'))} />}
       </div>
     </div>
   );
@@ -64,7 +69,7 @@ function useFilter(preset: Preset = {}) {
   const [kase, setKase] = useState<string>(preset.kase ?? '');
   const [coder, setCoder] = useState<string>('');
   const only = p.cases.find((c) => c.id === kase);
-  const filter: A.Filter = { ...(only ? { docs: only.docs } : {}), ...(attr && value ? { attributes: { [attr]: [value] } } : {}), ...(coder ? { users: [coder] } : {}) };
+  const filter: A.Filter = { ...(only ? { cases: [only.id] } : {}), ...(attr && value ? { attributes: { [attr]: [value] } } : {}), ...(coder ? { users: [coder] } : {}) };
   const values = attr ? [...new Set(p.cases.map((c) => c.values[attr] ?? ''))].filter(Boolean).sort() : [];
   const ui = (
     <div className="filters">
@@ -137,7 +142,7 @@ function Retrieve({ preset }: { preset: Preset }) {
   const segs = useMemo(() => (cid ? A.retrieve(p, cid, filter, withKids, 160) : []), [p, cid, filter, withKids]);
   const c = p.codes.find((x) => x.id === cid);
   if (!p.codes.length) return <p className="muted">{t('noCodesYet')}</p>;
-  const cases = new Set(segs.map((s) => s.caseName ?? s.docName)).size;
+  const cases = new Set(segs.flatMap((s) => (s.cases.length ? s.cases : bySpeaker(p, s.doc) ? [] : [s.doc]))).size;
   return (
     <div>
       <div className="query-bar">
@@ -165,7 +170,7 @@ function Retrieve({ preset }: { preset: Preset }) {
             <li key={s.coding} className={`segment${s.status === 'suggested' ? ' sug' : ''}`}>
               <div className="seg-meta">
                 <button type="button" className="link" onClick={() => openDoc(s.doc, [s.start, s.end])}>
-                  {s.caseName ? `${s.caseName} · ` : ''}
+                  {s.caseName ? `${s.caseName} · ` : bySpeaker(p, s.doc) && s.speakers.length ? `${s.speakers.join(', ')} · ` : ''}
                   {s.docName}, ¶{para}
                 </button>
                 {s.codePath !== codePath(p, cid) && <span className="tag">{s.codePath}</span>}
@@ -175,7 +180,10 @@ function Retrieve({ preset }: { preset: Preset }) {
                     <Sparkles size={11} /> {t('suggestion')}
                   </span>
                 )}
-                <span className="muted small">{s.coders.join(', ')}</span>
+                <span className="muted small" title={s.differ ? t('differentLimits') : undefined}>
+                  {s.coders.join(', ')}
+                  {s.differ ? ' ≠' : ''}
+                </span>
               </div>
               <p className="seg-text">
                 <span className="ctx">{s.before.length >= 160 ? '…' : ''}{s.before}</span>
@@ -191,6 +199,66 @@ function Retrieve({ preset }: { preset: Preset }) {
   );
 }
 
+/** Find a word or phrase everywhere, with its context. */
+function TextSearch({ query, setQuery, whole, setWhole }: { query: string; setQuery: (v: string) => void; whole: boolean; setWhole: (v: boolean) => void }) {
+  const { p, openDoc } = useCtx();
+  const found = useMemo(() => A.searchText(p, query, { wholeWords: whole, limit: 300 }), [p, query, whole]);
+  const codes = new Map(p.codes.map((c) => [c.id, c]));
+  return (
+    <div>
+      <div className="query-bar">
+        <div className="find wide">
+          <Search size={13} className="muted" />
+          <input className="input bare" autoFocus placeholder={t('searchAll')} aria-label={t('searchAll')} value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+        <label className="check small">
+          <input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} />
+          {t('wholeWords')}
+        </label>
+      </div>
+      {query.trim() ? (
+        <>
+          <p className="muted small">
+            {t('foundSummary', { n: found.total, d: found.docs })}
+            {found.hits.length < found.total ? ` ${t('foundShown', { n: found.hits.length })}` : ''}
+          </p>
+          <table className="table kwic">
+            <tbody>
+              {found.hits.map((h) => {
+                const d = p.documents.find((x) => x.id === h.doc)!;
+                return (
+                  <tr key={`${h.doc}${h.start}`} className="clickable" onClick={() => openDoc(h.doc, [h.start, h.end])}>
+                    <td className="kwic-where">
+                      <button type="button" className="link-plain" title={h.docName}>
+                        {h.caseName ?? (h.speakers.join(', ') || h.docName)}
+                      </button>{' '}
+                      <span className="muted small">
+                        {h.caseName || h.speakers.length ? `${h.docName}, ` : ''}¶{paragraphAt(paragraphs(d.text, d), h.start)}
+                      </span>
+                    </td>
+                    <td className="kwic-text">
+                      {h.before}
+                      <mark>{h.text}</mark>
+                      {h.after}
+                    </td>
+                    <td className="nowrap">
+                      {h.codes.map((c) => (
+                        <span key={c} className="dot" style={{ background: codes.get(c)?.color }} title={codePath(p, c)} />
+                      ))}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </>
+      ) : (
+        <p className="muted small">{t('searchIntro')}</p>
+      )}
+    </div>
+  );
+}
+
 function Bar({ v, max }: { v: number; max: number }) {
   return (
     <span className="bar">
@@ -199,16 +267,17 @@ function Bar({ v, max }: { v: number; max: number }) {
   );
 }
 
-function Frequencies() {
-  const { p, setCode, exportFile } = useCtx();
+function Frequencies({ onOpen }: { onOpen: (code: string, x: Preset) => void }) {
+  const { p, exportFile } = useCtx();
   const { filter, ui } = useFilter();
   const [unit, setUnit] = useState<'cases' | 'segments' | 'documents'>('cases');
   const [kids, setKids] = useState(true);
   const fr = useMemo(() => A.frequencies(p, filter), [p, filter]);
   if (!p.codes.length) return <p className="muted">{t('noCodesYet')}</p>;
   const val = (f: A.Frequency) => (unit === 'cases' ? (kids ? f.casesWithChildren : f.cases) : unit === 'segments' ? (kids ? f.segmentsWithChildren : f.segments) : kids ? f.documentsWithChildren : f.documents);
-  const max = Math.max(1, ...fr.map(val));
   const totalCases = p.cases.length || p.documents.length;
+  // Cases and documents against all of them: half of the people fill half of the bar
+  const max = unit === 'cases' ? Math.max(1, totalCases, ...fr.map(val)) : unit === 'documents' ? Math.max(1, p.documents.length) : Math.max(1, ...fr.map(val));
   return (
     <div>
       <div className="query-bar">
@@ -250,7 +319,7 @@ function Frequencies() {
             return (
               <tr key={f.code}>
                 <td style={{ paddingLeft: 8 + f.depth * 16 }}>
-                  <button type="button" className="link-plain" onClick={() => setCode(f.code)}>
+                  <button type="button" className="link-plain" title={t('showSegments')} onClick={() => onOpen(f.code, {})}>
                     <span className="dot" style={{ background: c.color }} />
                     {c.name}
                   </button>
@@ -271,7 +340,7 @@ function Frequencies() {
 }
 
 function MatrixView({ onOpen }: { onOpen: (code: string, x: Preset) => void }) {
-  const { p, setCode, exportFile } = useCtx();
+  const { p, exportFile } = useCtx();
   const [by, setBy] = useState<string>(p.variables[0]?.id ?? 'case');
   const [unit, setUnit] = useState<'cases' | 'segments'>('cases');
   const { filter, ui } = useFilter();
@@ -338,7 +407,7 @@ function MatrixView({ onOpen }: { onOpen: (code: string, x: Preset) => void }) {
               return (
                 <tr key={r.id}>
                   <td style={{ paddingLeft: 8 + (tree.get(r.id) ?? 0) * 16 }}>
-                    <button type="button" className="link-plain" onClick={() => setCode(r.id)}>
+                    <button type="button" className="link-plain" title={t('showSegments')} onClick={() => onOpen(r.id, {})}>
                       <span className="dot" style={{ background: c.color }} />
                       {c.name}
                     </button>
@@ -367,14 +436,19 @@ function MatrixView({ onOpen }: { onOpen: (code: string, x: Preset) => void }) {
 function Cooc() {
   const { p, exportFile } = useCtx();
   const { filter, ui } = useFilter();
-  const used = useMemo(() => new Set(A.codingsMatching(p, filter).map((k) => k.code)), [p, filter]);
+  const [kids, setKids] = useState(false);
+  const used = useMemo(() => new Set(A.regions(p, filter, kids).keys()), [p, filter, kids]);
   const ids = codeTree(p).map((x) => x.code.id).filter((c) => used.has(c)).slice(0, 30);
-  const co = useMemo(() => A.cooccurrence(p, ids, filter), [p, ids.join(), filter]); // eslint-disable-line react-hooks/exhaustive-deps
+  const co = useMemo(() => A.cooccurrence(p, ids, filter, kids), [p, ids.join(), filter, kids]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!ids.length) return <p className="muted">{t('noCodingYet')}</p>;
   const max = Math.max(1, ...co.cells.flatMap((r, i) => r.filter((_, j) => j !== i)));
   return (
     <div>
       <div className="query-bar">
+        <label className="check small">
+          <input type="checkbox" checked={kids} onChange={(e) => setKids(e.target.checked)} />
+          {t('includeSubcodes')}
+        </label>
         {ui}
         <span className="spacer" />
         <button type="button" className="btn small" onClick={() => exportFile('analysis-xlsx')}>
@@ -416,7 +490,7 @@ function Cooc() {
 }
 
 function Agreement() {
-  const { p, exportFile } = useCtx();
+  const { p, exportFile, openDoc } = useCtx();
   const coders = p.users;
   const [a, setA] = useState(coders[0]?.id ?? '');
   const [b, setB] = useState(coders[1]?.id ?? '');
@@ -562,6 +636,13 @@ function Agreement() {
                             <td className="num">{x.cell.neither}</td>
                           </tr>
                         ))}
+                    {open === c.code && (
+                      <tr className="sub-row">
+                        <td colSpan={8}>
+                          <Differences code={c.code} a={a} b={b} docs={r.docs} name={name} onOpen={openDoc} />
+                        </td>
+                      </tr>
+                    )}
                   </Fragment>
                 ))}
               </tbody>
@@ -581,7 +662,32 @@ function Agreement() {
   );
 }
 
-function Words() {
+function Differences({ code, a, b, docs, name, onOpen }: { code: string; a: string; b: string; docs: string[]; name: (u: string) => string; onOpen: (doc: string, span: [number, number]) => void }) {
+  const { p } = useCtx();
+  const l = A.differences(p, code, a, b, docs);
+  if (!l.length) return <p className="muted small">{t('noDifferences')}</p>;
+  return (
+    <ul className="diffs">
+      {l.slice(0, 40).map((x) => {
+        const d = p.documents.find((y) => y.id === x.doc)!;
+        const text = d.text.slice(x.start, x.end).trim();
+        return (
+          <li key={`${x.doc}${x.start}${x.only}`}>
+            <span className="tag">{t('onlyX', { name: name(x.only === 'A' ? a : b) })}</span>
+            <button type="button" className="mini-quote" onClick={() => onOpen(x.doc, [x.start, x.end])}>
+              {text.length > 170 ? `${text.slice(0, 170)}…` : text}
+            </button>
+            <span className="muted small nowrap">
+              {d.name}, ¶{paragraphAt(paragraphs(d.text, d), x.start)}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Words({ onFind }: { onFind: (word: string) => void }) {
   const { p, exportFile } = useCtx();
   const [without, setWithout] = useState('');
   const who = useMemo(() => A.speakers(p).slice(0, 12), [p]);
@@ -628,11 +734,11 @@ function Words() {
         <p className="muted">{t('noWords')}</p>
       ) : (
         <div className="words">
-          <div className="cloud" aria-hidden>
+          <div className="cloud">
             {words.slice(0, 50).map((w) => (
-              <span key={w.word} style={{ fontSize: 11 + 22 * Math.sqrt(w.count / max), opacity: 0.55 + 0.45 * (w.count / max) }}>
+              <button key={w.word} type="button" title={t('findWord', { word: w.word })} onClick={() => onFind(w.word)} style={{ fontSize: 11 + 22 * Math.sqrt(w.count / max), opacity: 0.55 + 0.45 * (w.count / max) }}>
                 {w.word}
-              </span>
+              </button>
             ))}
           </div>
           <table className="table">
@@ -647,7 +753,11 @@ function Words() {
             <tbody>
               {words.map((w) => (
                 <tr key={w.word}>
-                  <td>{w.word}</td>
+                  <td>
+                    <button type="button" className="link-plain" title={t('findWord', { word: w.word })} onClick={() => onFind(w.word)}>
+                      {w.word}
+                    </button>
+                  </td>
                   <td className="num">{w.count}</td>
                   <td className="num">{w.docs}</td>
                   <td className="barcol">

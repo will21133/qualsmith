@@ -38,13 +38,14 @@ It is also the first QDA tool designed around **AI assistance that the researche
 | **Coding** | Select text and type a code name (or pick a recent one with 1–9); select text and click a code; in vivo codes from the selected words. Overlapping codes, coding stripes in the margin, paragraph numbers, find in document. Full undo and redo. |
 | **Codebook** | Nested codes (drag to move), colours, definitions with inclusion and exclusion criteria; merge, move and delete codes. Export as Word, Excel or REFI-QDA codebook (.qdc). |
 | **Memos** | On the project, a document, a code, a case or a single coded passage. |
-| **Cases and attributes** | One case per participant, with attributes such as gender, age or school; import the attribute table from Excel or CSV. |
+| **Cases and attributes** | One case per participant, with attributes such as gender, age or school; import the attribute table from Excel or CSV. **Focus groups**: speaker labels (`Leo:`, `[00:12:31] Leo:`, `Leo 0:12`) are recognised, and each passage counts for the person who said it. |
+| **Text search** | Every place where a word or phrase occurs in all documents, with its context, speaker and codes. |
 | **Coded passages** | Everything coded with a code (and its subcodes), with context, document, case and paragraph; filter by attribute or coder; export quotes to Word or Excel. |
 | **Frequencies** | For each code: cases (participants), passages and documents, with or without subcodes. |
 | **Matrix** | Codes × cases, or codes × attribute values (how many women and men mentioned each theme). |
 | **Co-occurrence** | Which codes are applied to overlapping passages. |
-| **Coder agreement** | Cohen's kappa per code on characters, the same method as NVivo's coding comparison, with the counts behind it, per-document detail and a pooled kappa; choose the documents to compare. Works between two researchers, or between a researcher and an AI coder. |
-| **Word frequency** | With Chinese word segmentation; common words and speaker labels ("Interviewer:") left out; for all text or only text coded with a code. |
+| **Coder agreement** | Cohen's kappa per code on characters, the same method as NVivo's coding comparison, with the counts behind it, per-document detail and a pooled kappa; choose the documents to compare, and jump to the passages the coders disagree on. Works between two researchers, or between a researcher and an AI coder. |
+| **Word frequency** | With Chinese word segmentation; common words and speaker labels left out; click a word to see where it occurs; for all text or only text coded with a code. |
 | **Exchange** | REFI-QDA project import and export (.qdpx) for NVivo, ATLAS.ti, MAXQDA, QualCoder and others. |
 | **AI (MCP)** | AI access switched on per project; suggestions with quotes and reasons; accept or reject one by one; separate AI coder; audit log; draft statement of AI use. |
 | **Languages** | English and Simplified Chinese interface; Chinese, English and any other language in documents. |

@@ -13,13 +13,15 @@ export class ProjectState {
   project: Project;
   rev: number;
   status: Status = 'saved';
-  private undoStack: { change: Change; inverse: Change; label: string }[] = [];
+  private undoStack: { change: Change; inverse: Change; label: string; key?: string }[] = [];
   private redoStack: { change: Change; inverse: Change; label: string }[] = [];
   private queue: Change[] = [];
   private sending = false;
   private listeners = new Set<() => void>();
   private version = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Something typed is not in the project yet */
+  typing = false;
   /** Called when another program changed the project (with the number of new suggestions). */
   onExternal?: (newSuggestions: number) => void;
 
@@ -27,6 +29,32 @@ export class ProjectState {
     this.id = id;
     this.project = project;
     this.rev = rev;
+    this.recall();
+  }
+
+  /** Undo survives a reload and a visit to another project, as long as nobody else changed the file meanwhile. */
+  private remember() {
+    try {
+      const text = JSON.stringify({ rev: this.rev, sig: this.signature(), undo: this.undoStack.slice(-40), redo: this.redoStack.slice(-40) });
+      if (text.length < 4_000_000) sessionStorage.setItem(`undo:${this.id}`, text);
+      else sessionStorage.removeItem(`undo:${this.id}`);
+    } catch {
+      /* storage is full or unavailable: undo then lasts until the reload */
+    }
+  }
+  /** Sizes of everything: tells whether the file is what this window sent last, also when the answer was never seen (reload while saving). */
+  private signature() {
+    const p = this.project;
+    const n = (l: { length: number }[]) => l.reduce((a, b) => a + b.length, 0);
+    return [p.documents.length, p.codes.length, p.codings.length, p.cases.length, p.memos.length, p.log.length, n(p.memos.map((m) => m.text)), n(p.memos.map((m) => m.title)), n(p.codes.map((c) => c.description + c.name)), p.codings.reduce((a, k) => a + k.start + k.end, 0), JSON.stringify(p.cases.map((c) => c.values)).length].join('/');
+  }
+  private recall() {
+    try {
+      const x = JSON.parse(sessionStorage.getItem(`undo:${this.id}`) ?? 'null');
+      if (x && (x.rev === this.rev || x.sig === this.signature())) ((this.undoStack = x.undo), (this.redoStack = x.redo));
+    } catch {
+      /* nothing to recall */
+    }
   }
 
   subscribe = (f: () => void) => {
@@ -50,16 +78,25 @@ export class ProjectState {
   }
 
   /** Apply a change made by the researcher; it can be undone. Returns false if nothing changed. */
-  apply(change: Change, label = ''): boolean {
+  /** With a `key`, changes in a row (one text being typed) are one step for undo. */
+  apply(change: Change, label = '', key?: string): boolean {
     if (isEmptyChange(change)) return false;
     const r = applyChange(this.project, change);
     this.project = r.project;
-    this.undoStack.push({ change, inverse: r.inverse, label });
+    const top = this.undoStack[this.undoStack.length - 1];
+    if (key && top?.key === key) top.change = change;
+    else this.undoStack.push({ change, inverse: r.inverse, label, key });
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.send(change);
     this.emit();
     return true;
+  }
+
+  setTyping(on: boolean) {
+    if (this.typing === on) return;
+    this.typing = on;
+    this.emit();
   }
 
   undo() {
@@ -85,6 +122,7 @@ export class ProjectState {
 
   private send(change: Change) {
     this.queue.push(change);
+    this.remember();
     void this.flush();
   }
 
@@ -110,6 +148,7 @@ export class ProjectState {
         }
       }
       this.status = 'saved';
+      this.remember();
     } catch (e) {
       this.status = 'error';
       toast(`${t('saveFailed')}: ${errText(e)}`, 'error');

@@ -1,6 +1,7 @@
 // Files for the researcher: quotes by code and the codebook (Word, Excel), analysis tables (Excel),
 // the whole project (REFI-QDA .qdpx) and the codebook alone (.qdc), and a statement of AI use.
-import { codePath, codeTree, caseOfDoc, descendants, APP_VERSION, type Project } from '../core/model.ts';
+import { codePath, codeTree, descendants, APP_VERSION, type Project } from '../core/model.ts';
+import { bySpeaker, speakers } from '../core/speakers.ts';
 import { retrieve, frequencies, cooccurrence, matrix, agreement, kappaWord, wordFrequency, type Filter } from '../core/analysis.ts';
 import { exportProject, exportCodebook } from '../core/refi.ts';
 import { aiStatement } from '../core/statement.ts';
@@ -98,7 +99,7 @@ export function writeXlsx(sheets: Sheet[]): Buffer {
 export type Block =
   | { kind: 'title' | 'h1' | 'h2' | 'p' | 'note'; text: string }
   | { kind: 'quote'; text: string; source: string }
-  | { kind: 'table'; rows: string[][] };
+  | { kind: 'table'; rows: string[][]; widths?: number[] };
 
 export function writeDocx(blocks: Block[], lang: Lang): Buffer {
   const run = (t: string, props = '') =>
@@ -116,12 +117,19 @@ export function writeDocx(blocks: Block[], lang: Lang): Buffer {
       if (b.kind === 'p') return para('Normal', run(b.text));
       if (b.kind === 'quote') return para('Quote', run(b.text)) + para('Source', run(b.source));
       if (b.kind !== 'table') return '';
+      // Three-line table; columns as wide as asked
       const cols = Math.max(1, ...b.rows.map((r) => r.length));
-      const w = Math.floor(9000 / cols);
-      return `<w:tbl><w:tblPr><w:tblStyle w:val="Grid"/><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>${Array.from({ length: cols }, () => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${b.rows
+      const share = b.widths ?? Array.from({ length: cols }, () => 1);
+      const all = share.reduce((x, y) => x + y, 0);
+      const w = share.map((x) => Math.round((9070 * x) / all));
+      const line = (side: string) => `<w:${side} w:val="single" w:sz="8" w:space="0" w:color="222222"/>`;
+      const isNum = w.map((_, c) => c > 0 && b.rows.length > 1 && b.rows.slice(1).every((r) => /^\d*$/.test(r[c] ?? '')));
+      return `<w:tbl><w:tblPr><w:tblW w:w="${w.reduce((x, y) => x + y, 0)}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${w.map((x) => `<w:gridCol w:w="${x}"/>`).join('')}</w:tblGrid>${b.rows
         .map(
           (r, ri) =>
-            `<w:tr>${Array.from({ length: cols }, (_, ci) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/></w:tcPr><w:p>${run(r[ci] ?? '', ri === 0 ? '<w:b/>' : '')}</w:p></w:tc>`).join('')}</w:tr>`,
+            `<w:tr><w:trPr><w:cantSplit/>${ri === 0 ? '<w:tblHeader/>' : ''}</w:trPr>${w
+              .map((x, ci) => `<w:tc><w:tcPr><w:tcW w:w="${x}" w:type="dxa"/><w:tcBorders>${ri === 0 ? line('top') + line('bottom') : ri === b.rows.length - 1 ? line('bottom') : ''}</w:tcBorders></w:tcPr><w:p><w:pPr><w:spacing w:before="30" w:after="30" w:line="240" w:lineRule="auto"/>${isNum[ci] ? '<w:jc w:val="right"/>' : ''}</w:pPr>${run(r[ci] ?? '', `${ri === 0 ? '<w:b/>' : ''}<w:sz w:val="18"/>`)}</w:p></w:tc>`)
+              .join('')}</w:tr>`,
         )
         .join('')}</w:tbl>${para('Normal', '')}`;
     })
@@ -167,10 +175,12 @@ export function writeDocx(blocks: Block[], lang: Lang): Buffer {
 
 const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' / ').trim();
 
-function where(p: Project, seg: { docName: string; caseName: string | null; start: number }, doc: string): string {
+function where(p: Project, seg: { docName: string; caseName: string | null; speakers: string[]; start: number }, doc: string): string {
   const d = p.documents.find((x) => x.id === doc)!;
   const para = paragraphAt(paragraphs(d.text, d), seg.start);
-  return `${seg.caseName ? seg.caseName + ', ' : ''}${seg.docName}, ¶${para}`;
+  // Someone in a group without a case, such as the moderator, is named by the label in the transcript
+  const who = seg.caseName ?? (bySpeaker(p, doc) ? seg.speakers.join(', ') : '');
+  return `${who ? who + ', ' : ''}${seg.docName}, ¶${para}`;
 }
 
 /** Quotes for each code (and its subcodes), as Word blocks or Excel rows. */
@@ -179,25 +189,28 @@ export function quotes(p: Project, codes: string[] | undefined, f: Filter, lang:
   const want = codes?.length ? new Set(codes.flatMap((c) => (subcodes ? [...descendants(p, c)] : [c]))) : null;
   const list = codeTree(p).map((x) => x.code.id).filter((c) => !want || want.has(c));
   const vars = p.variables;
+  const voices = p.documents.some((d) => speakers(p, d.id).length > 0);
+  const several = new Set(p.codings.filter((k) => k.status === 'confirmed').map((k) => k.user)).size > 1;
   if (fmt === 'xlsx') {
-    const rows: CellValue[][] = [[L(lang, 'Code', '码'), L(lang, 'Quote', '引文'), L(lang, 'Document', '文档'), L(lang, 'Case', '个案'), ...vars.map((v) => v.name), L(lang, 'Paragraph', '段落'), L(lang, 'Coder', '编码者'), L(lang, 'Memo', '备忘'), L(lang, 'Start', '起始位置'), L(lang, 'End', '结束位置')]];
+    const rows: CellValue[][] = [[L(lang, 'Code', '码'), L(lang, 'Quote', '引文'), L(lang, 'Document', '文档'), L(lang, 'Case', '个案'), ...(voices ? [L(lang, 'Speaker', '发言人')] : []), ...vars.map((v) => v.name), L(lang, 'Paragraph', '段落'), L(lang, 'Coder', '编码者'), L(lang, 'Memo', '备忘'), L(lang, 'Start', '起始位置'), L(lang, 'End', '结束位置')]];
     for (const c of list)
       for (const s of retrieve(p, c, f, false)) {
-        const cs = caseOfDoc(p, s.doc);
+        const cs = s.cases.map((c) => p.cases.find((x) => x.id === c)!);
         const d = p.documents.find((x) => x.id === s.doc)!;
-        rows.push([s.codePath, s.text, s.docName, s.caseName ?? '', ...vars.map((v) => cs?.values[v.id] ?? ''), paragraphAt(paragraphs(d.text, d), s.start), s.coders.join(', '), s.memo, s.start, s.end]);
+        rows.push([s.codePath, s.text, s.docName, s.caseName ?? '', ...(voices ? [s.speakers.join(', ')] : []), ...vars.map((v) => [...new Set(cs.map((c) => c.values[v.id] ?? ''))].filter(Boolean).join(', ')), paragraphAt(paragraphs(d.text, d), s.start), s.coders.join(', '), s.memo, s.start, s.end]);
       }
-    return writeXlsx([{ name: L(lang, 'Quotes', '引文'), rows, widths: [28, 80, 24, 14, ...vars.map(() => 14), 10, 16, 30, 10, 10] }]);
+    return writeXlsx([{ name: L(lang, 'Quotes', '引文'), rows, widths: [28, 80, 24, 14, ...(voices ? [14] : []), ...vars.map(() => 14), 10, 16, 30, 10, 10] }]);
   }
   const blocks: Block[] = [{ kind: 'title', text: `${p.name}: ${L(lang, 'quotes by code', '按码整理的引文')}` }];
   blocks.push({ kind: 'note', text: L(lang, `Exported from Qualsmith ${APP_VERSION} on ${new Date().toISOString().slice(0, 10)}.`, `由 Qualsmith ${APP_VERSION} 于 ${new Date().toISOString().slice(0, 10)} 导出。`) });
+  if (several) blocks.push({ kind: 'note', text: L(lang, 'Overlapping passages of one code by several coders are shown once, with all of their text.', '几位编码者对同一个码的重叠段落只列一次，显示全部文字。') });
   for (const c of list) {
     const segs = retrieve(p, c, f, false);
     const code = p.codes.find((x) => x.id === c)!;
     const depth = codePath(p, c).split(' › ').length;
     blocks.push({ kind: depth > 1 ? 'h2' : 'h1', text: `${codePath(p, c)} (${segs.length})` });
     if (code.description) blocks.push({ kind: 'note', text: code.description });
-    for (const s of segs) blocks.push({ kind: 'quote', text: `“${s.text.trim()}”`, source: `— ${where(p, s, s.doc)}${s.memo ? ` · ${L(lang, 'Memo', '备忘')}: ${oneLine(s.memo)}` : ''}` });
+    for (const s of segs) blocks.push({ kind: 'quote', text: `“${s.text.trim()}”`, source: `— ${where(p, s, s.doc)}${several ? ` · ${L(lang, 'coded by', '编码者：')}${lang === 'zh' ? '' : ' '}${s.coders.join(', ')}` : ''}${s.memo ? ` · ${L(lang, 'Memo', '备忘')}: ${oneLine(s.memo)}` : ''}` });
   }
   return writeDocx(blocks, lang);
 }
@@ -208,23 +221,28 @@ export function codebook(p: Project, lang: Lang, fmt: 'docx' | 'xlsx' | 'qdc'): 
   const freq = new Map(frequencies(p).map((x) => [x.code, x]));
   const tree = codeTree(p);
   if (fmt === 'xlsx') {
-    const rows: CellValue[][] = [[L(lang, 'Code', '码'), L(lang, 'Level', '层级'), L(lang, 'Parent', '上级码'), L(lang, 'Definition', '定义'), L(lang, 'Segments', '片段数'), L(lang, 'Documents', '文档数'), L(lang, 'Cases', '个案数'), L(lang, 'Colour', '颜色')]];
+    const rows: CellValue[][] = [[L(lang, 'Code', '码'), L(lang, 'Level', '层级'), L(lang, 'Parent', '上级码'), L(lang, 'Definition', '定义'), L(lang, 'Passages', '段落数'), L(lang, 'Documents', '文档数'), L(lang, 'Cases', '个案数'), L(lang, 'Colour', '颜色')]];
     for (const { code, depth } of tree) {
       const fq = freq.get(code.id)!;
       rows.push([code.name, depth + 1, code.parent ? codePath(p, code.parent) : '', code.description, fq.segments, fq.documents, fq.cases, code.color]);
     }
     return writeXlsx([{ name: L(lang, 'Codebook', '码本'), rows, widths: [30, 7, 30, 70, 10, 10, 10, 10] }]);
   }
-  const rows = [[L(lang, 'Code', '码'), L(lang, 'Definition', '定义'), L(lang, 'Segments', '片段'), L(lang, 'Cases', '个案')]];
+  // Without cases the program counts documents, and says so
+  const byCase = p.cases.length > 0;
+  const rows = [[L(lang, 'Code', '码'), L(lang, 'Definition', '定义'), L(lang, 'Example', '例子'), L(lang, 'Passages', '段落数'), byCase ? L(lang, 'Cases', '个案数') : L(lang, 'Documents', '文档数')]];
   for (const { code, depth } of tree) {
     const fq = freq.get(code.id)!;
-    rows.push([`${'    '.repeat(depth)}${code.name}`, code.description, String(fq.segments), String(fq.cases)]);
+    // The shortest passage that still says something
+    const ex = retrieve(p, code.id, {}, false, 0).filter((s) => s.text.length >= 25).sort((a, b) => a.text.length - b.text.length)[0];
+    const quote = ex ? `“${oneLine(ex.text).slice(0, 220)}${ex.text.length > 220 ? '…' : ''}” (${where(p, ex, ex.doc)})` : '';
+    rows.push([`${'    '.repeat(depth)}${code.name}`, code.description, quote, String(fq.segments), String(byCase ? fq.cases : fq.documents)]);
   }
   return writeDocx(
     [
       { kind: 'title', text: `${p.name}: ${L(lang, 'codebook', '码本')}` },
-      { kind: 'note', text: L(lang, `${p.codes.length} codes. Exported from Qualsmith ${APP_VERSION} on ${new Date().toISOString().slice(0, 10)}.`, `共 ${p.codes.length} 个码。由 Qualsmith ${APP_VERSION} 于 ${new Date().toISOString().slice(0, 10)} 导出。`) },
-      { kind: 'table', rows },
+      { kind: 'note', text: L(lang, `${p.codes.length} ${p.codes.length === 1 ? 'code' : 'codes'}. Overlapping passages of one code count once. Exported from Qualsmith ${APP_VERSION} on ${new Date().toISOString().slice(0, 10)}.`, `共 ${p.codes.length} 个码。同一个码的重叠段落只算一次。由 Qualsmith ${APP_VERSION} 于 ${new Date().toISOString().slice(0, 10)} 导出。`) },
+      { kind: 'table', rows, widths: [20, 34, 30, 9, 8] },
     ],
     lang,
   );
@@ -236,7 +254,7 @@ export function analysisWorkbook(p: Project, lang: Lang, o: { coderA?: string; c
   const fr = frequencies(p);
   sheets.push({
     name: L(lang, 'Frequencies', '频次'),
-    rows: [[L(lang, 'Code', '码'), L(lang, 'Segments', '片段数'), L(lang, 'Documents', '文档数'), L(lang, 'Cases', '个案数'), L(lang, 'Characters coded', '编码字数'), L(lang, 'Segments incl. subcodes', '含子码片段数'), L(lang, 'Cases incl. subcodes', '含子码个案数')], ...fr.map((x) => [x.path, x.segments, x.documents, x.cases, x.chars, x.segmentsWithChildren, x.casesWithChildren])],
+    rows: [[L(lang, 'Code', '码'), L(lang, 'Passages', '段落数'), L(lang, 'Documents', '文档数'), L(lang, 'Cases', '个案数'), L(lang, 'Characters coded', '编码字数'), L(lang, 'Passages incl. subcodes', '含子码段落数'), L(lang, 'Cases incl. subcodes', '含子码个案数')], ...fr.map((x) => [x.path, x.segments, x.documents, x.cases, x.chars, x.segmentsWithChildren, x.casesWithChildren])],
     widths: [40, 10, 10, 10, 12, 14, 14],
   });
   const co = cooccurrence(p);

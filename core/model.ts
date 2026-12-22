@@ -68,6 +68,8 @@ export const caseSchema = z.object({
   id,
   name: z.string().min(1).max(LIMITS.name),
   docs: z.array(id).default([]),
+  /** Turns of one speaker in a document with several people (focus group) */
+  speakers: z.array(z.object({ doc: id, name: z.string().min(1).max(LIMITS.name) })).default([]),
   values: z.record(z.string(), z.string().max(1000)).default({}),
 });
 export const memoTargetSchema = z.object({ kind: z.enum(['project', 'document', 'code', 'coding', 'case']), id: id.optional() });
@@ -117,6 +119,8 @@ export interface Change {
   set?: { name?: string; description?: string; aiAccess?: boolean };
   upsert?: { [C in Collection]?: EntityOf<C>[] };
   remove?: { [C in Collection]?: string[] };
+  /** Order of the entities after the change, so that undo puts deleted ones back in their place. */
+  order?: { [C in Collection]?: string[] };
   /** Audit entries appended by this change (never removed by undo). */
   log?: LogEntry[];
 }
@@ -136,6 +140,7 @@ export const changeSchema = z.object({
     .optional(),
   // Every collection optional (z.record with enum keys would require all of them)
   remove: z.object(Object.fromEntries(COLLECTIONS.map((c) => [c, z.array(id).optional()])) as Record<Collection, z.ZodOptional<z.ZodArray<typeof id>>>).optional(),
+  order: z.object(Object.fromEntries(COLLECTIONS.map((c) => [c, z.array(id).optional()])) as Record<Collection, z.ZodOptional<z.ZodArray<typeof id>>>).optional(),
   log: z.array(logSchema).optional(),
 });
 
@@ -218,11 +223,14 @@ export function repair(p: Project): Project {
   });
   const codingIds = new Set(codings.map((k) => k.id));
   const caseIds = new Set(p.cases.map((c) => c.id));
+  const taken = new Set<string>();
   const cases = p.cases.map((c) => {
     const docsOk = c.docs.filter((d, i, a) => docs.has(d) && a.indexOf(d) === i);
-    if (docsOk.length !== c.docs.length) {
+    // A speaker of a document belongs to one case
+    const speakers = c.speakers.filter((s) => docs.has(s.doc) && !taken.has(`${s.doc}|${s.name}`) && taken.add(`${s.doc}|${s.name}`));
+    if (docsOk.length !== c.docs.length || speakers.length !== c.speakers.length) {
       changed = true;
-      return { ...c, docs: docsOk };
+      return { ...c, docs: docsOk, speakers };
     }
     return c;
   });
@@ -285,8 +293,15 @@ export function applyChange(p: Project, ch: Change): { project: Project; inverse
     const seen = new Set<string>();
     const fresh = added.reverse().filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true))).reverse();
     (next as any)[c] = [...kept, ...fresh];
+    if (invUp.length && c !== 'codings' && out.length > kept.length) (inverse.order ??= {})[c] = list.map((e) => e.id);
     if (invUp.length) (inverse.upsert as any)[c] = invUp;
     if (invRem.length) (inverse.remove as any)[c] = invRem;
+  }
+  for (const c of COLLECTIONS) {
+    const order = ch.order?.[c];
+    if (!order) continue;
+    const at = new Map(order.map((x, i) => [x, i]));
+    (next as any)[c] = [...(next[c] as { id: string }[])].sort((a, b) => (at.get(a.id) ?? Infinity) - (at.get(b.id) ?? Infinity) || 0);
   }
   if (ch.log?.length) next.log = [...p.log, ...ch.log];
   return { project: repair(next), inverse };
@@ -302,7 +317,7 @@ export function isEmptyChange(ch: Change): boolean {
 
 /** Combine two changes into one (a then b). */
 export function mergeChanges(a: Change, b: Change): Change {
-  const out: Change = { set: { ...a.set, ...b.set }, upsert: {}, remove: {}, log: [...(a.log ?? []), ...(b.log ?? [])] };
+  const out: Change = { set: { ...a.set, ...b.set }, upsert: {}, remove: {}, ...(a.order || b.order ? { order: { ...a.order, ...b.order } } : {}), log: [...(a.log ?? []), ...(b.log ?? [])] };
   for (const c of COLLECTIONS) {
     const ups = new Map<string, any>();
     const rem = new Set<string>();

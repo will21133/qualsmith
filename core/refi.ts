@@ -1,7 +1,8 @@
 // REFI-QDA project exchange (.qdpx: a zip with project.qde and a sources/ folder) and codebook exchange (.qdc).
 // Standard 1.5, schema QDA-XML 1.0 (urn:QDA-XML:project:1.0). Positions in the standard are Unicode code
 // points from 0; Qualsmith stores UTF-16 offsets, so they are converted here. Spans are written half-open.
-import { APP_VERSION, codeTree, newId, now, normalizeText, type Coding, type Project, type User } from './model.ts';
+import { APP_VERSION, codeTree, newId, now, normalizeText, type Case, type Coding, type Project, type User } from './model.ts';
+import { speakerCases, speakersIn, turnsOf, type Turn } from './speakers.ts';
 import { escapeXml, escapeAttr, parseXml, kids, kid, attr, elements, type XmlNode } from './xml.ts';
 
 const GUID = /^\{?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}?$/;
@@ -95,6 +96,8 @@ export function exportProject(p: Project): { files: RefiFile[]; report: string[]
     for (const k of kidsOf.get(null) ?? []) write(k);
     out('</Codes></CodeBook>');
   }
+  const texts = new Map(p.documents.map((d) => [d.id, d.text]));
+  const hasWords = (doc: string, t: Turn) => !!texts.get(doc)?.slice(t.text, t.end).trim();
   // Variables and cases
   if (p.variables.length) {
     out('<Variables>');
@@ -112,6 +115,8 @@ export function exportProject(p: Project): { files: RefiFile[]; report: string[]
         out(`<VariableValue><VariableRef targetGUID="${g(v.id)}"/>${num ? `<FloatValue>${val}</FloatValue>` : `<TextValue>${escapeXml(val)}</TextValue>`}</VariableValue>`);
       }
       for (const d of c.docs) out(`<SourceRef targetGUID="${g(d)}"/>`);
+      // One speaker's turns in a group: the case refers to them as selections
+      for (const s of c.speakers) for (const t of turnsOf(p, s.doc)) if (t.name === s.name && hasWords(s.doc, t)) out(`<SelectionRef targetGUID="${g(`turn|${s.doc}|${t.start}`)}"/>`);
       out('</Case>');
     }
     out('</Cases>');
@@ -138,6 +143,12 @@ export function exportProject(p: Project): { files: RefiFile[]; report: string[]
         if (rationale.length) out(`<Description>${escapeXml(rationale.join('\n'))}</Description>`);
         for (const k of ks) out(`<Coding guid="${g(k.id)}" creatingUser="${user(k.user)}" creationDateTime="${xmlDate(k.created)}"><CodeRef targetGUID="${g(k.code)}"/>${noteRefs('coding', k.id)}</Coding>`);
         out('</PlainTextSelection>');
+      }
+      const linked = speakerCases(p, d.id);
+      for (const t of turnsOf(p, d.id)) {
+        if (!linked.has(t.name) || !hasWords(d.id, t)) continue;
+        const end = t.end - (d.text.slice(t.text, t.end).length - d.text.slice(t.text, t.end).trimEnd().length);
+        out(`<PlainTextSelection guid="${g(`turn|${d.id}|${t.start}`)}" name="${escapeAttr(t.name)}" startPosition="${pm.toCp(t.start)}" endPosition="${pm.toCp(end)}" creatingUser="${user(firstUser)}" creationDateTime="${xmlDate(d.created)}"/>`);
       }
       const refs = noteRefs('document', d.id);
       if (refs) out(refs);
@@ -311,12 +322,12 @@ export function importProject(xml: string, readSource: (name: string) => string 
   // Sources
   let dropped = 0;
   let badSel = 0;
-  let uncoded = 0;
   let dupes = 0;
   const seenCoding = new Set<string>();
   const kinds = new Map<string, number>();
   const docVars = new Map<string, Record<string, string>>();
-  const selectionCodings = new Map<string, string[]>();
+  const selections = new Map<string, { doc: string; start: number; end: number }>();
+  const bare = new Set<string>();
   const addText = (src: XmlNode, textNode: XmlNode | undefined, name: string): void => {
     const docId = id(attr(src, 'guid'));
     const holder = textNode ?? src;
@@ -361,6 +372,7 @@ export function importProject(xml: string, readSource: (name: string) => string 
         continue;
       }
       const sid = id(attr(sel, 'guid'));
+      selections.set(sid, { doc: docId, start, end });
       const description = kid(sel, 'Description')?.text.trim() ?? '';
       const ids: string[] = [];
       for (const c of kids(sel, 'Coding')) {
@@ -381,10 +393,8 @@ export function importProject(xml: string, readSource: (name: string) => string 
         ids.push(kidId);
         attachNotes(c, 'coding', kidId);
       }
-      if (ids.length) {
-        selectionCodings.set(sid, ids);
-        attachNotes(sel, 'coding', ids[0]);
-      } else if (!kids(sel, 'Coding').length) uncoded++;
+      if (ids.length) attachNotes(sel, 'coding', ids[0]);
+      else if (!kids(sel, 'Coding').length) bare.add(sid);
     }
     if (kids(holder, 'Coding').length) report.push(`Codes applied to the whole of "${name}" were not imported.`);
     attachNotes(src, 'document', docId);
@@ -411,7 +421,6 @@ export function importProject(xml: string, readSource: (name: string) => string 
     }
   }
   for (const [k, n] of kinds) report.push(`${n} ${k.replace('Source', '').toLowerCase()} source(s) were not imported (Qualsmith works with text).`);
-  if (uncoded) report.push(`${uncoded} marked passage(s) without a code (quotations) were not imported; Qualsmith keeps coded passages.`);
   if (dupes) report.push(`${dupes} duplicate coding(s) (same passage, code and coder) were merged.`);
   if (badSel) report.push(`${badSel} coded passage(s) with positions outside the text or unknown codes were skipped.`);
   // Cases
@@ -424,22 +433,34 @@ export function importProject(xml: string, readSource: (name: string) => string 
       if (r) values[r[0]] = r[1];
     }
     let docs = kids(c, 'SourceRef').map((r) => id(attr(r, 'targetGUID'))).filter((d) => docIds.has(d) && !inCase.has(d));
-    if (!docs.length) {
-      // Cases made of selections: use the documents of those selections
-      const fromSel = kids(c, 'SelectionRef').flatMap((r) => selectionCodings.get(id(attr(r, 'targetGUID'))) ?? []);
-      docs = [...new Set(p.codings.filter((k) => fromSel.includes(k.id)).map((k) => k.doc))].filter((d) => !inCase.has(d));
-      if (fromSel.length) report.push(`Case "${attr(c, 'name')}" was made of passages; it now holds their whole documents.`);
+    // Cases made of selections: the turns of one speaker, or else the documents of those selections
+    const linked: Case['speakers'] = [];
+    const byDoc = new Map<string, { start: number; end: number }[]>();
+    for (const r of kids(c, 'SelectionRef')) {
+      const sid = id(attr(r, 'targetGUID'));
+      const s = selections.get(sid);
+      bare.delete(sid);
+      if (s && !docs.includes(s.doc)) byDoc.set(s.doc, [...(byDoc.get(s.doc) ?? []), s]);
     }
+    let whole = 0;
+    for (const [doc, l] of byDoc) {
+      const who = [...new Set(l.flatMap((s) => speakersIn(p, doc, s.start, s.end)))];
+      if (who.length === 1) linked.push({ doc, name: who[0] });
+      else if (!inCase.has(doc)) (docs = [...docs, doc]), whole++;
+    }
+    if (whole) report.push(`Case "${attr(c, 'name')}" was made of passages; it now holds their whole documents.`);
     docs.forEach((d) => inCase.add(d));
-    p.cases.push({ id: id(attr(c, 'guid')), name: (attr(c, 'name') || 'Case').slice(0, 200), docs, values });
+    linked.forEach((s) => inCase.add(s.doc));
+    p.cases.push({ id: id(attr(c, 'guid')), name: (attr(c, 'name') || 'Case').slice(0, 200), docs, speakers: linked, values });
   }
   // Document variables (MAXQDA) → a case per document that is not in a case yet
   for (const [d, vals] of docVars) {
     if (inCase.has(d)) continue;
     const doc = p.documents.find((x) => x.id === d)!;
-    p.cases.push({ id: newId(), name: doc.name.replace(/\.[a-z0-9]+$/i, '').slice(0, 200), docs: [d], values: vals });
+    p.cases.push({ id: newId(), name: doc.name.replace(/\.[a-z0-9]+$/i, '').slice(0, 200), docs: [d], speakers: [], values: vals });
     inCase.add(d);
   }
+  if (bare.size) report.push(`${bare.size} marked passage(s) without a code (quotations) were not imported; Qualsmith keeps coded passages.`);
   attachNotes(root, 'project');
   // Notes not referenced anywhere become project memos
   for (const [nid, n] of notes) if (!usedNotes.has(nid)) p.memos.push({ id: nid, title: n.title.slice(0, 200), text: n.text.slice(0, 100_000), target: { kind: 'project' }, user: n.user, modified: n.modified });

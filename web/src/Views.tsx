@@ -5,11 +5,12 @@ import { codePath, codeTree, type Memo } from '../../core/model.ts';
 import * as ops from '../../core/ops.ts';
 import * as A from '../../core/analysis.ts';
 import { paragraphs, paragraphAt } from '../../core/paragraphs.ts';
+import { casesOfDoc } from '../../core/speakers.ts';
 import { useCtx } from './Workspace.tsx';
 import { api, fileBase64 } from './api.ts';
 import { t, errText, getLang, fmtDate } from './i18n.ts';
 import { toast, Confirm } from './ui.tsx';
-import { Textarea } from './DocView.tsx';
+import { SpeakerCases, Textarea } from './DocView.tsx';
 import { AIDialog, CodeDialog } from './dialogs.tsx';
 import { aiStatement as aiStatementText } from '../../core/statement.ts';
 
@@ -53,7 +54,7 @@ export function CodebookView() {
               <th style={{ width: '28%' }}>{t('code')}</th>
               <th>{t('definition')}</th>
               <th className="num">{t('unitSegments')}</th>
-              <th className="num">{t('unitCases')}</th>
+              <th className="num">{p.cases.length ? t('unitCases') : t('unitDocs')}</th>
             </tr>
           </thead>
           <tbody>
@@ -88,7 +89,7 @@ export function CodebookView() {
                     </div>
                   </td>
                   <td>
-                    <Textarea rows={1} value={c.description} placeholder={t('definitionHint')} onCommit={(v) => run(() => ops.updateCode(p, c.id, { description: v }), t('undoEditCode'))} />
+                    <Textarea rows={1} value={c.description} placeholder={t('definitionHint')} onCommit={(v, key) => run(() => ops.updateCode(p, c.id, { description: v }), t('undoEditCode'), key)} />
                   </td>
                   <td className="num">
                     <button
@@ -103,7 +104,7 @@ export function CodebookView() {
                     </button>
                     {f.segmentsWithChildren > f.segments && <div className="muted small">{t('inSubcodes', { n: f.segmentsWithChildren - f.segments })}</div>}
                   </td>
-                  <td className="num">{f.cases}</td>
+                  <td className="num">{p.cases.length ? f.cases : f.documents}</td>
                 </tr>
               );
             })}
@@ -120,7 +121,10 @@ export function CasesView() {
   const { p, run, dialog } = useCtx();
   const fileRef = useRef<HTMLInputElement>(null);
   const [newAttr, setNewAttr] = useState('');
-  const unassigned = p.documents.filter((d) => !p.cases.some((c) => c.docs.includes(d.id)));
+  const groups = ops.groupDocuments(p);
+  const unassigned = p.documents.filter((d) => !casesOfDoc(p, d.id).length && !groups.some((g) => g.doc.id === d.id));
+  const free = groups.flatMap((g) => g.free.map((name) => ({ doc: g.doc, name })));
+  const docName = (id: string) => p.documents.find((x) => x.id === id)?.name ?? '';
   const importTable = async (f: File) => {
     try {
       const { rows } = await api.extractTable(f.name, await fileBase64(f));
@@ -167,6 +171,20 @@ export function CasesView() {
         />
       </div>
       <p className="muted small">{t('casesIntro')}</p>
+      {groups.map((g) => (
+        <section key={g.doc.id} className={`group-box${g.free.length ? ' todo' : ''}`}>
+          <div>
+            <h3>{t('groupTitle', { name: g.doc.name })}</h3>
+            <p className="muted small">{g.doc && p.cases.some((c) => c.docs.includes(g.doc.id)) ? t('groupWithCase', { name: p.cases.find((c) => c.docs.includes(g.doc.id))!.name }) : t('groupIntro')}</p>
+            {g.free.length > 0 && (
+              <button type="button" className="btn small primary" onClick={() => run(() => ops.casesForSpeakers(p, g.doc.id, g.free), t('undoCase'))}>
+                <Plus size={13} /> {t('caseForEachSpeaker', { n: g.free.length })}
+              </button>
+            )}
+          </div>
+          <SpeakerCases doc={g.doc.id} />
+        </section>
+      ))}
       <div className="table-wrap">
         <table className="table cases">
           <thead>
@@ -249,17 +267,34 @@ export function CasesView() {
                         </button>
                       </span>
                     ))}
-                    {unassigned.length > 0 && (
+                    {c.speakers.map((s) => (
+                      <span key={`${s.doc}|${s.name}`} className="chip" title={t('speaksIn', { name: s.name, doc: docName(s.doc) })}>
+                        {s.name} · {docName(s.doc)}
+                        <button type="button" aria-label={t('remove')} onClick={() => run(() => ops.assignSpeaker(p, s.doc, s.name, null), t('undoCase'))}>
+                          <X size={10} />
+                        </button>
+                      </span>
+                    ))}
+                    {unassigned.length + free.length > 0 && (
                       <select
                         className="select tiny"
                         value=""
                         aria-label={t('addDocument')}
-                        onChange={(e) => e.target.value && run(() => ops.upsertCase(p, { id: c.id, name: c.name, docs: [...c.docs, e.target.value] }).change, t('undoCase'))}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          const s = v.startsWith('s:') ? free[Number(v.slice(2))] : null;
+                          if (v) run(() => (s ? ops.assignSpeaker(p, s.doc.id, s.name, { id: c.id }) : ops.upsertCase(p, { id: c.id, name: c.name, docs: [...c.docs, v] }).change), t('undoCase'));
+                        }}
                       >
                         <option value="">+</option>
                         {unassigned.map((d) => (
                           <option key={d.id} value={d.id}>
                             {d.name}
+                          </option>
+                        ))}
+                        {free.map((s, i) => (
+                          <option key={`s${i}`} value={`s:${i}`}>
+                            {s.name} · {s.doc.name}
                           </option>
                         ))}
                       </select>
@@ -339,14 +374,24 @@ export function MemosView() {
       if (kk) openDoc(kk.doc, [kk.start, kk.end]);
     }
   };
-  const sorted = [...p.memos].sort((a, b) => b.modified.localeCompare(a.modified));
+  // Newest first when the page opens; then a memo stays where it is while one writes in it
+  const order = useRef<string[]>([]);
+  const known = new Set(order.current);
+  const fresh = p.memos.filter((m) => !known.has(m.id)).sort((a, b) => b.modified.localeCompare(a.modified));
+  if (fresh.length) order.current = [...fresh.map((m) => m.id), ...order.current];
+  const at = new Map(order.current.map((x, i) => [x, i]));
+  const sorted = [...p.memos].sort((a, b) => at.get(a.id)! - at.get(b.id)!);
   return (
     <div className="page">
       <div className="page-head">
         <h2>{t('tabMemos')}</h2>
         <span className="muted">{p.memos.length}</span>
         <span className="spacer" />
-        <button type="button" className="btn small" onClick={() => run(() => ops.writeMemo(p, { target: { kind: 'project' }, title: t('newMemoTitle'), text: '', user: me.id }).change, t('undoMemo'))}>
+        <button type="button" className="btn small" onClick={() => {
+          // An empty memo is waiting already: write in that one
+          const empty = p.memos.find((m) => m.target.kind === 'project' && !m.text.trim() && m.user === me.id);
+          if (empty || run(() => ops.writeMemo(p, { target: { kind: 'project' }, title: t('newMemoTitle'), text: '', user: me.id }).change, t('undoMemo'))) requestAnimationFrame(() => (document.querySelector(empty ? `[data-memo="${empty.id}"] textarea` : '.memo textarea') as HTMLElement | null)?.focus());
+        }}>
           <Plus size={13} /> {t('newMemo')}
         </button>
       </div>
@@ -355,7 +400,7 @@ export function MemosView() {
         {sorted.map((m) => {
           const u = users.get(m.user);
           return (
-            <li key={m.id} className="memo">
+            <li key={m.id} className="memo" data-memo={m.id}>
               <div className="memo-head">
                 <input
                   className="input bare memo-title"
@@ -368,7 +413,7 @@ export function MemosView() {
                   {label(m)}
                 </button>
                 <span className="spacer" />
-                <span className="muted small">
+                <span className="muted small nowrap">
                   {u?.name}
                   {u?.kind === 'ai' ? ' (AI)' : ''} · {fmtDate(m.modified)}
                 </span>
@@ -376,7 +421,7 @@ export function MemosView() {
                   <Trash2 size={13} />
                 </button>
               </div>
-              <Textarea rows={4} value={m.text} placeholder={t('memoHint')} onCommit={(v) => run(() => ({ upsert: { memos: [{ ...m, text: v, modified: new Date().toISOString() }] } }), t('undoMemo'))} />
+              <Textarea rows={4} value={m.text} placeholder={t('memoHint')} onCommit={(v, key) => run(() => ({ upsert: { memos: [{ ...m, text: v, modified: new Date().toISOString() }] } }), t('undoMemo'), key)} />
             </li>
           );
         })}
