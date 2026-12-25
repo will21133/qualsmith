@@ -79,6 +79,10 @@ AI 助手可以通过 MCP 提出编码建议，但由你决定：每条建议都
 
 请使用仓库里的 [CITATION.cff](../CITATION.cff)。
 
+## 相关工具
+
+同一作者的其他免费开源软件（[网站](https://will21133.github.io/zh/)）：[Plotsmith](https://github.com/will21133/plotsmith)（科研绘图与曲线拟合）、[Semsmith](https://github.com/will21133/semsmith)（结构方程模型）、[Powersmith](https://github.com/will21133/powersmith)（样本量与功效）、[DOEsmith](https://github.com/will21133/doesmith)（试验设计与响应面）、[Effismith](https://github.com/will21133/effismith)（效率分析 DEA）、[Tidysmith](https://github.com/will21133/tidysmith)（数据清洗）、[Tracesmith](https://github.com/will21133/tracesmith)（从图表图片取数）、[Phylo Studio](https://github.com/will21133/phylo-studio)（系统发育树）。
+
 ## 许可证
 
 [GPL-3.0 或更高版本](../LICENSE)。

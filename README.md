@@ -148,9 +148,9 @@ npm run desktop:win   # Windows installer (run on Windows)
 
 Project layout: `core/` project model, coding operations, analysis, REFI-QDA (pure TypeScript); `app/` local service, file import and export; `mcp/` MCP server; `web/` React interface; `src-tauri/` desktop shell.
 
-## Related
+## Related tools
 
-From the same author: [Plotsmith](https://github.com/will21133/plotsmith) (scientific plots and curve fitting), [Tracesmith](https://github.com/will21133/tracesmith) (extract data from chart images), [Tidysmith](https://github.com/will21133/tidysmith) (clean messy tables) and [Powersmith](https://github.com/will21133/powersmith) (power analysis and sample size).
+From the same author, all free and open source ([website](https://will21133.github.io)): [Plotsmith](https://github.com/will21133/plotsmith) (scientific figures and curve fitting) · [Semsmith](https://github.com/will21133/semsmith) (structural equation models) · [Powersmith](https://github.com/will21133/powersmith) (sample size and power) · [DOEsmith](https://github.com/will21133/doesmith) (design of experiments, response surfaces) · [Effismith](https://github.com/will21133/effismith) (efficiency analysis, DEA) · [Tidysmith](https://github.com/will21133/tidysmith) (data cleaning) · [Tracesmith](https://github.com/will21133/tracesmith) (numbers from chart images) · [Phylo Studio](https://github.com/will21133/phylo-studio) (phylogenetic trees).
 
 ## Contributing
 
