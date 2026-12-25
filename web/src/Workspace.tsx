@@ -24,14 +24,14 @@ import {
 } from 'lucide-react';
 import { codeTree, codePath, applyChange, mergeChanges, descendants, normalizeText, type Project, type User, type Change, type Code } from '../../core/model.ts';
 import * as ops from '../../core/ops.ts';
-import { frequencies } from '../../core/analysis.ts';
+import { frequencies, regions, retrieve } from '../../core/analysis.ts';
 import { casesOfDoc } from '../../core/speakers.ts';
 import { api, fileBase64, type Saved } from './api.ts';
 import { t, errText, getLang, setLang, useLang, loc } from './i18n.ts';
 import { Confirm, Menu, Modal, toast } from './ui.tsx';
 import { useProject, useProjectState, currentCoder, setCurrentCoder, useCode, type ProjectState } from './state.ts';
 import { DocView } from './DocView.tsx';
-import { Analysis } from './Analysis.tsx';
+import { Analysis, showPassages } from './Analysis.tsx';
 import { CodebookView, CasesView, MemosView, AIView } from './Views.tsx';
 import { AIDialog, CodeDialog, MergeDialog, MoveDialog, CoderDialog, CodeMemoDialog, Logo, savedToast } from './dialogs.tsx';
 
@@ -81,17 +81,46 @@ export function Workspace({ id, onClose }: { id: string; onClose: () => void }) 
   return <Loaded s={state} onClose={onClose} />;
 }
 
+/** Passages, and codings where several coders marked the same ones. */
+export const amount = (passages: number, codings: number) => (passages === codings ? t('nPassages', { n: passages }) : t('nPassagesCodings', { n: passages, k: codings }));
+
+function kept(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function keep(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Private window: only not remembered
+  }
+}
+
 function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
   useProject(s);
   const p = s.project;
   const [coderId, setCoderId] = useState(() => currentCoder(s.id, p).id);
   const me = p.users.find((u) => u.id === coderId) ?? currentCoder(s.id, p);
   const [view, setView] = useState<View>('code');
-  const [doc, setDoc] = useState<string | null>(() => p.documents[0]?.id ?? null);
+  const [doc, setDoc] = useState<string | null>(() => {
+    // Where one was working last
+    const last = kept(`qualsmith.doc.${s.id}`);
+    return p.documents.some((d) => d.id === last) ? last : (p.documents[0]?.id ?? null);
+  });
   const [focusSpan, setFocusSpan] = useState<[number, number] | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [dialogNode, setDialogNode] = useState<ReactNode>(null);
-  const [onlyMine, setOnlyMine] = useState(false);
+  // A second coder starts blind: agreement means nothing if one has seen the other's codes
+  const [blind, setBlind] = useState<Record<string, boolean>>(() => JSON.parse(kept(`qualsmith.blind.${s.id}`) || '{}'));
+  const onlyMine = blind[me.id] ?? p.users.find((u) => u.kind === 'human')?.id !== me.id;
+  const setOnlyMine = (v: boolean) => {
+    const next = { ...blind, [me.id]: v };
+    setBlind(next);
+    keep(`qualsmith.blind.${s.id}`, JSON.stringify(next));
+  };
   /** In a narrow window the lists on the left open over the page */
   const [side, setSide] = useState(false);
   const selection = useRef<{ doc: string; start: number; end: number } | null>(null);
@@ -103,6 +132,10 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
     if (!doc && p.documents.length) setDoc(p.documents[0].id);
     if (code && !p.codes.some((c) => c.id === code)) setCode(null);
   }, [p, doc, code]);
+
+  useEffect(() => {
+    if (doc) keep(`qualsmith.doc.${s.id}`, doc);
+  }, [doc, s.id]);
 
   useEffect(() => {
     s.onExternal = (n) => {
@@ -139,6 +172,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
       const ok = run(() => ops.codeSpan(s.project, { doc: sel.doc, start: sel.start, end: sel.end, code: codeId, user: me.id }).change, t('undoCode'));
       if (ok) {
         useCode(s.id, codeId);
+        setCode(codeId);
         selection.current = null;
         window.dispatchEvent(new Event('qualsmith:coded'));
       }
@@ -316,7 +350,8 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
             align="right"
             trigger={(open) => (
               <button type="button" className="btn ghost coder-btn" title={t('codingAsHint')} onClick={open}>
-                <UserRound size={14} /> {t('codingAs', { name: me.name })}
+                <UserRound size={14} /> <span className="wide-only">{t('codingAs', { name: me.name })}</span>
+                <span className="narrow-only">{me.name}</span>
               </button>
             )}
             items={[
@@ -338,14 +373,14 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
             title={p.aiAccess ? t('aiAccessOnHint') : t('aiAccessOffHint')}
             onClick={() => setView('ai')}
           >
-            <Sparkles size={14} /> {p.aiAccess ? t('aiOn') : t('aiOff')}
+            <Sparkles size={14} /> <span className="label">{p.aiAccess ? t('aiOn') : t('aiOff')}</span>
             {suggestions > 0 && <span className="badge ai">{suggestions}</span>}
           </button>
           <Menu
             align="right"
             trigger={(open) => (
               <button type="button" className="btn ghost" onClick={open}>
-                <Download size={14} /> {t('export')}
+                <Download size={14} /> <span className="label">{t('export')}</span>
               </button>
             )}
             items={[
@@ -354,6 +389,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
               { label: t('exportCodebookWord'), run: () => exportFile('codebook-docx') },
               { label: t('exportCodebookExcel'), run: () => exportFile('codebook-xlsx') },
               { label: t('exportCodebookQdc'), run: () => exportFile('codebook-qdc') },
+              { label: t('exportMemos'), run: () => exportFile('memos-docx') },
               { label: t('exportAnalysis'), run: () => exportFile('analysis-xlsx') },
               { label: t('exportQdpx'), run: () => exportFile('qdpx') },
               { label: t('exportBackup'), run: () => exportFile('project') },
@@ -460,16 +496,12 @@ function ProjectName() {
 function DocList({ onImport }: { onImport: () => void }) {
   const { p, me, onlyMine, doc, openDoc, run, dialog, view } = useCtx();
   const counts = useMemo(() => {
-    const m = new Map<string, { c: number; s: number }>();
-    for (const k of p.codings) {
-      if (onlyMine && k.user !== me.id) continue;
-      const x = m.get(k.doc) ?? { c: 0, s: 0 };
-      if (k.status === 'confirmed') x.c++;
-      else x.s++;
-      m.set(k.doc, x);
-    }
+    // Passages, counted as everywhere else
+    const m = new Map(p.documents.map((d) => [d.id, { c: 0, s: 0 }]));
+    for (const byDoc of regions(p, onlyMine ? { users: [me.id] } : {}).values()) for (const [d, l] of byDoc) m.get(d)!.c += l.length;
+    for (const k of p.codings) if (k.status === 'suggested' && (!onlyMine || k.user === me.id)) m.get(k.doc)!.s++;
     return m;
-  }, [p.codings, onlyMine, me.id]);
+  }, [p, onlyMine, me.id]);
   const [renaming, setRenaming] = useState<string | null>(null);
   return (
     <section className="side-section docs">
@@ -535,7 +567,7 @@ function DocList({ onImport }: { onImport: () => void }) {
                       dialog(
                         <Confirm
                           title={t('deleteDocQ', { name: d.name })}
-                          body={t('deleteDocBody', { n: counts.get(d.id)?.c ?? 0 })}
+                          body={t('deleteDocBody', { n: amount([...regions(p).values()].reduce((n, m) => n + (m.get(d.id)?.length ?? 0), 0), p.codings.filter((k) => k.doc === d.id).length) })}
                           danger
                           onClose={() => dialog(null)}
                           onConfirm={() => run(() => ops.removeDocuments(p, [d.id]), t('undoDeleteDoc'))}
@@ -651,6 +683,10 @@ function CodeTree() {
           return (
             <li
               key={c.id}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                (e.currentTarget.querySelector('.menu-wrap button') as HTMLButtonElement | null)?.click();
+              }}
               className={`side-item code-row${code === c.id ? ' on' : ''}${over === c.id ? ' drop' : ''}`}
               style={{ paddingLeft: 4 + depth * 14 }}
               draggable
@@ -741,6 +777,7 @@ function CodeMenu({ c, onNewChild }: { c: Code; onNewChild: () => void }) {
           label: t('showSegments'),
           run: () => {
             setCode(c.id);
+            showPassages();
             setView('analysis');
           },
         },
@@ -751,7 +788,7 @@ function CodeMenu({ c, onNewChild }: { c: Code; onNewChild: () => void }) {
           label: t('delete'),
           danger: true,
           run: () => {
-            const n = p.codings.filter((k) => k.code === c.id).length;
+            const n = amount(retrieve(p, c.id, {}, false, 0).length, p.codings.filter((k) => k.code === c.id).length);
             dialog(
               <Confirm
                 title={t('deleteCodeQ', { name: c.name })}

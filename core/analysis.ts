@@ -242,15 +242,22 @@ export function frequencies(p: Project, f: Filter = {}): Frequency[] {
 export interface Cooccurrence {
   codes: string[];
   names: string[];
-  /** cells[i][j]: segments of code i that overlap a segment of code j (diagonal: segments of code i). */
+  /** cells[i][j]: segments of code i that overlap a segment of code j by the same coder (diagonal: segments of code i). */
   cells: number[][];
-  /** Documents in which both codes occur. */
+  /** Documents in which one coder used both codes. */
   docs: number[][];
 }
 
+/**
+ * Codes on the same words. Two codes occur together only when one coder used both: that Ann chose one code and Ben
+ * another for the same words is a disagreement, not a finding.
+ */
 export function cooccurrence(p: Project, codeIds?: string[], f: Filter = {}, withChildren = false): Cooccurrence {
   const codes = codeIds?.length ? codeIds : codeTree(p).map((x) => x.code.id);
   const reg = regions(p, f, withChildren);
+  const coders = [...new Set(codingsMatching(p, f).map((k) => k.user))];
+  const each = coders.length > 1 ? coders.map((u) => regions(p, { ...f, users: [u] }, withChildren)) : [reg];
+  const meet = (x: [number, number], y: [number, number]) => y[0] < x[1] && x[0] < y[1];
   const line = new Map(codes.map((c) => [c, new Set(ancestorsAndSelf(p, c))]));
   const cells = codes.map(() => codes.map(() => 0));
   const docs = codes.map(() => codes.map(() => 0));
@@ -274,8 +281,18 @@ export function cooccurrence(p: Project, codeIds?: string[], f: Filter = {}, wit
       for (const [doc, sa] of ra) {
         const sb = rb.get(doc);
         if (!sb) continue;
-        d++;
-        for (const x of sa) if (sb.some((y) => y[0] < x[1] && x[0] < y[1])) n++;
+        // The words that one coder gave both codes
+        const both: [number, number][] = [];
+        let together = false;
+        for (const r of each) {
+          const xa = r.get(a)?.get(doc);
+          const xb = r.get(b)?.get(doc);
+          if (!xa || !xb) continue;
+          together = true;
+          for (const x of xa) for (const y of xb) if (meet(x, y)) both.push([Math.max(x[0], y[0]), Math.min(x[1], y[1])]);
+        }
+        if (together) d++;
+        for (const x of sa) if (both.some((y) => meet(x, y))) n++;
       }
       cells[i][j] = n;
       docs[i][j] = d;
@@ -502,6 +519,9 @@ const STOP_ZH = new Set(
   ),
 );
 
+/** don't, it's, we're, … */
+const CONTRACTION = /^(?:(?:do|does|did|is|are|was|were|have|has|had|ca|wo|could|would|should|must|need)n't|(?:i|you|he|she|it|we|they|that|there|what|who|where|how|here|let)'(?:s|m|re|ve|ll|d))$/;
+
 export interface WordCount {
   word: string;
   count: number;
@@ -540,11 +560,11 @@ export function wordFrequency(p: Project, o: { withoutSpeaker?: string; docs?: s
       const seg = new Intl.Segmenter(zh ? 'zh' : 'en', { granularity: 'word' });
       for (const s of seg.segment(t)) {
         if (!s.isWordLike) continue;
-        const w = s.segment.toLowerCase().replace(/^'+|'+$/g, '');
+        const w = s.segment.toLowerCase().replace(/’/g, "'").replace(/^'+|'+$/g, '');
         const isCjk = /[\u3400-\u9fff]/.test(w);
         if ([...w].length < (isCjk ? Math.min(minLength, 2) : minLength)) continue;
         if (/^\d+$/.test(w)) continue;
-        if (useStop && (STOP_EN.has(w) || STOP_ZH.has(w))) continue;
+        if (useStop && (STOP_EN.has(w) || STOP_ZH.has(w) || CONTRACTION.test(w))) continue;
         const e = counts.get(w) ?? { count: 0, docs: new Set() };
         e.count++;
         e.docs.add(d.id);

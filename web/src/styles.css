@@ -1841,6 +1841,7 @@ tr:hover .icon-btn.hover,
 
 /* Narrow windows: lists open over the page, details sit below the text */
 .side-toggle { display: none; }
+.narrow-only { display: none; }
 @media (max-width: 860px) {
   .side-toggle { display: inline-flex; }
   .ws-body { position: relative; }
@@ -1851,8 +1852,19 @@ tr:hover .icon-btn.hover,
   .docview .inspector { width: auto; max-height: 38%; border-left: none; border-top: 1px solid var(--border); }
   .tabs { overflow-x: auto; }
   .group-box { flex-direction: column; gap: 10px; }
-  .topbar .save-status, .topbar .coder-btn { display: none; }
+  .topbar .save-status { display: none; }
+  .topbar .coder-btn { max-width: 130px; padding: 0 6px; }
+  .topbar .coder-btn .narrow-only { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wide-only { display: none; }
+  .narrow-only { display: inline; }
 }
+@media (max-width: 640px) {
+  .topbar .label, .topbar .logo { display: none; }
+  .topbar .project-title { min-width: 60px; flex: 0 1 auto; }
+}
+.stripe-who { position: absolute; left: 2px; top: 0; font: 600 9px/1.2 -apple-system, 'Segoe UI', 'PingFang SC', sans-serif; color: var(--c); }
+.stripe-label.below { top: 13px; max-height: calc(100% - 13px); }
+.pct { opacity: 0.7; font-size: 11px; }
 
 .chips .select.tiny { width: 46px; }
 
@@ -1860,3 +1872,4 @@ tr:hover .icon-btn.hover,
 .query-bar .segmented button { padding: 0 14px; }
 
 .cc-actions { flex-wrap: wrap; }
+.caret { flex: none; }

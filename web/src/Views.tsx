@@ -7,6 +7,7 @@ import * as A from '../../core/analysis.ts';
 import { paragraphs, paragraphAt } from '../../core/paragraphs.ts';
 import { casesOfDoc } from '../../core/speakers.ts';
 import { useCtx } from './Workspace.tsx';
+import { showPassages } from './Analysis.tsx';
 import { api, fileBase64 } from './api.ts';
 import { t, errText, getLang, fmtDate } from './i18n.ts';
 import { toast, Confirm } from './ui.tsx';
@@ -97,6 +98,7 @@ export function CodebookView() {
                       className="link-plain"
                       onClick={() => {
                         setCode(c.id);
+                        showPassages();
                         setView('analysis');
                       }}
                     >
@@ -104,7 +106,10 @@ export function CodebookView() {
                     </button>
                     {f.segmentsWithChildren > f.segments && <div className="muted small">{t('inSubcodes', { n: f.segmentsWithChildren - f.segments })}</div>}
                   </td>
-                  <td className="num">{p.cases.length ? f.cases : f.documents}</td>
+                  <td className="num">
+                    {p.cases.length ? f.cases : f.documents}
+                    {(p.cases.length ? f.casesWithChildren > f.cases : f.documentsWithChildren > f.documents) && <div className="muted small">{t('withSubcodes', { n: p.cases.length ? f.casesWithChildren : f.documentsWithChildren })}</div>}
+                  </td>
                 </tr>
               );
             })}
@@ -354,7 +359,7 @@ function NewCase() {
 // ---------- Memos ----------
 
 export function MemosView() {
-  const { p, run, me, openDoc, setCode } = useCtx();
+  const { p, run, me, openDoc, setCode, exportFile } = useCtx();
   const users = new Map(p.users.map((u) => [u.id, u]));
   const label = (m: Memo) => {
     const k = m.target;
@@ -393,6 +398,9 @@ export function MemosView() {
           if (empty || run(() => ops.writeMemo(p, { target: { kind: 'project' }, title: t('newMemoTitle'), text: '', user: me.id }).change, t('undoMemo'))) requestAnimationFrame(() => (document.querySelector(empty ? `[data-memo="${empty.id}"] textarea` : '.memo textarea') as HTMLElement | null)?.focus());
         }}>
           <Plus size={13} /> {t('newMemo')}
+        </button>
+        <button type="button" className="btn small" disabled={!p.memos.length} onClick={() => exportFile('memos-docx')}>
+          <Download size={13} /> Word
         </button>
       </div>
       <p className="muted small">{t('memosIntro')}</p>

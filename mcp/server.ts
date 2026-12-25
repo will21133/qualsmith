@@ -839,7 +839,7 @@ export function createMcpServer(store: Store): McpServer {
     {
       title: 'Export',
       description:
-        'Save a file to the researcher\'s export folder (normally Downloads) and return its path. kinds: quotes-docx / quotes-xlsx (quotes by code, optionally only some codes), codebook-docx / codebook-xlsx / codebook-qdc, analysis-xlsx (frequencies, co-occurrence, code × case; with coder_a and coder_b also agreement; with attribute also code × attribute), qdpx (the whole project as REFI-QDA, for NVivo, ATLAS.ti, MAXQDA), ai-statement (a draft paragraph on AI use for a methods section), audit-csv (the audit log).',
+        'Save a file to the researcher\'s export folder (normally Downloads) and return its path. kinds: quotes-docx / quotes-xlsx (quotes by code, optionally only some codes), codebook-docx / codebook-xlsx / codebook-qdc, memos-docx (all memos), words-xlsx (word frequency), analysis-xlsx (frequencies, co-occurrence, code × case; with coder_a and coder_b also agreement; with attribute also code × attribute), qdpx (the whole project as REFI-QDA, for NVivo, ATLAS.ti, MAXQDA), ai-statement (a draft paragraph on AI use for a methods section), audit-csv (the audit log).',
       inputSchema: {
         project: projectArg,
         kind: z.enum(EXPORT_KINDS.filter((k) => k !== 'project') as [ExportKind, ...ExportKind[]]),

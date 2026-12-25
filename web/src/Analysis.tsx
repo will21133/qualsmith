@@ -1,7 +1,7 @@
 // Queries: retrieve segments by code, frequencies, code × case/attribute matrix, co-occurrence,
 // inter-coder agreement, word frequency.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Search, Sparkles, Info, X } from 'lucide-react';
+import { ChevronRight, Download, Search, Sparkles, Info, X } from 'lucide-react';
 import { codePath, codeTree } from '../../core/model.ts';
 import * as A from '../../core/analysis.ts';
 import { bySpeaker } from '../../core/speakers.ts';
@@ -19,9 +19,20 @@ interface Preset {
   kase?: string;
 }
 
+/** The query one was looking at, and one that another page asks for */
+let last: Sub = 'freq';
+let wanted: Sub | null = null;
+export const showPassages = () => {
+  wanted = 'retrieve';
+};
+
 export function Analysis() {
-  const { code, setCode } = useCtx();
-  const [sub, setSub] = useState<Sub>(code ? 'retrieve' : 'freq');
+  const { setCode } = useCtx();
+  const [sub, setSub] = useState<Sub>(() => wanted ?? last);
+  useEffect(() => {
+    wanted = null;
+    last = sub;
+  }, [sub]);
   const [preset, setPreset] = useState<Preset>({});
   const [query, setQuery] = useState('');
   const [whole, setWhole] = useState(false);
@@ -355,6 +366,8 @@ function MatrixView({ onOpen }: { onOpen: (code: string, x: Preset) => void }) {
   if (!p.cases.length) return <p className="muted">{t('matrixNeedsCases')}</p>;
   if (!m) return null;
   const cells = unit === 'cases' ? m.casesWith : m.cells;
+  // Groups differ in size: 1 of 1 is more than 3 of 10
+  const share = by !== 'case' && unit === 'cases';
   const max = Math.max(1, ...cells.flat());
   const tree = new Map(codeTree(p).map((x) => [x.code.id, x.depth]));
   return (
@@ -413,10 +426,11 @@ function MatrixView({ onOpen }: { onOpen: (code: string, x: Preset) => void }) {
                     </button>
                   </td>
                   {(by === 'case' ? m.cells : cells)[i].map((v, j) => (
-                    <td key={j} className="num heat" style={{ background: v ? `rgba(43, 107, 90, ${0.08 + (0.5 * v) / max})` : undefined }}>
+                    <td key={j} className="num heat" style={{ background: v ? `rgba(43, 107, 90, ${0.08 + 0.5 * (share ? v / Math.max(1, m.colSize[j]) : v / max)})` : undefined }}>
                       {v ? (
                         <button type="button" className="link-plain" title={t('showSegments')} onClick={() => onOpen(r.id, by === 'case' ? { kase: m.cols[j].id } : { attr: by, value: m.cols[j].name })}>
                           {v}
+                          {share && <span className="pct"> {Math.round((100 * v) / Math.max(1, m.colSize[j]))}%</span>}
                         </button>
                       ) : (
                         ''
@@ -612,7 +626,11 @@ function Agreement() {
                 {r.perCode.map((c) => (
                   <Fragment key={c.code}>
                     <tr className="clickable" onClick={() => setOpen(open === c.code ? null : c.code)}>
-                      <td>{c.path}</td>
+                      <td>
+                        <button type="button" className="link-plain" aria-expanded={open === c.code} title={t('showDifferences')}>
+                          <ChevronRight size={12} className={`caret${open === c.code ? ' open' : ''}`} /> {c.path}
+                        </button>
+                      </td>
                       <td className={`num${c.pooled.kappa !== null && c.pooled.kappa < 0.4 ? ' low' : ''}`}>{k(c.pooled.kappa)}</td>
                       <td>{loc(A.kappaWord(c.pooled.kappa))}</td>
                       <td className="num">{(c.pooled.agreement * 100).toFixed(1)}%</td>

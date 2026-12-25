@@ -27,6 +27,14 @@ import { speakerCases, speakers } from './speakers.ts';
 
 const cleanName = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, LIMITS.name);
 
+/** A name that would be cut without a word is refused instead. */
+function codeName(s: string): string {
+  const n = s.replace(/\s+/g, ' ').trim();
+  if (!n) throw new UserError('A code needs a name.', '码需要一个名称。');
+  if (n.length > LIMITS.name) throw new UserError(`This name has ${n.length} characters; a code name can have at most ${LIMITS.name}. Put the rest into the definition.`, `这个名称有 ${n.length} 个字符，码的名称最多 ${LIMITS.name} 个。其余内容可以写进定义。`);
+  return n;
+}
+
 // ---------- Coders ----------
 
 export function ensureUser(p: Project, name: string, kind: User['kind']): { user: User; change: Change } {
@@ -76,8 +84,7 @@ export function removeDocuments(p: Project, ids: string[]): Change {
 // ---------- Codes ----------
 
 export function addCode(p: Project, o: { name: string; parent?: string | null; description?: string; color?: string; user: string }): { code: Code; change: Change } {
-  const name = cleanName(o.name);
-  if (!name) throw new UserError('A code needs a name.', '码需要一个名称。');
+  const name = codeName(o.name);
   if (p.codes.length >= LIMITS.codes) throw new UserError(`A project can hold at most ${LIMITS.codes} codes.`, `一个项目最多 ${LIMITS.codes} 个码。`);
   const parent = o.parent ?? null;
   if (parent && !p.codes.some((c) => c.id === parent)) throw new UserError('The parent code does not exist.', '上级码不存在。');
@@ -100,9 +107,7 @@ export function updateCode(p: Project, codeId: string, patch: Partial<Pick<Code,
   if (!c) throw new UserError('Code not found.', '找不到这个码。');
   const next: Code = { ...c };
   if (patch.name !== undefined) {
-    const n = cleanName(patch.name);
-    if (!n) throw new UserError('A code needs a name.', '码需要一个名称。');
-    next.name = n;
+    next.name = codeName(patch.name);
   }
   if (patch.description !== undefined) next.description = patch.description.slice(0, LIMITS.description);
   if (patch.color !== undefined) {

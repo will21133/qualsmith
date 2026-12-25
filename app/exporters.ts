@@ -208,9 +208,11 @@ export function quotes(p: Project, codes: string[] | undefined, f: Filter, lang:
     const segs = retrieve(p, c, f, false);
     const code = p.codes.find((x) => x.id === c)!;
     const depth = codePath(p, c).split(' › ').length;
-    blocks.push({ kind: depth > 1 ? 'h2' : 'h1', text: `${codePath(p, c)} (${segs.length})` });
+    // A theme without passages of its own is not empty
+    const below = subcodes && !segs.length ? retrieve(p, c, f, true, 0).length : 0;
+    blocks.push({ kind: depth > 1 ? 'h2' : 'h1', text: `${codePath(p, c)} (${below ? L(lang, `${below} in subcodes`, `子码中有 ${below}`) : segs.length})` });
     if (code.description) blocks.push({ kind: 'note', text: code.description });
-    for (const s of segs) blocks.push({ kind: 'quote', text: `“${s.text.trim()}”`, source: `— ${where(p, s, s.doc)}${several ? ` · ${L(lang, 'coded by', '编码者：')}${lang === 'zh' ? '' : ' '}${s.coders.join(', ')}` : ''}${s.memo ? ` · ${L(lang, 'Memo', '备忘')}: ${oneLine(s.memo)}` : ''}` });
+    for (const s of segs) blocks.push({ kind: 'quote', text: `“${s.text.trim()}”`, source: `— ${where(p, s, s.doc)}${several ? ` · ${L(lang, 'coded by', '编码者：')}${lang === 'zh' ? '' : ' '}${s.coders.join(', ')}${s.differ ? L(lang, ' (different limits)', '（起止不同）') : ''}` : ''}${s.memo ? ` · ${L(lang, 'Memo', '备忘')}: ${oneLine(s.memo)}` : ''}` });
   }
   return writeDocx(blocks, lang);
 }
@@ -221,12 +223,12 @@ export function codebook(p: Project, lang: Lang, fmt: 'docx' | 'xlsx' | 'qdc'): 
   const freq = new Map(frequencies(p).map((x) => [x.code, x]));
   const tree = codeTree(p);
   if (fmt === 'xlsx') {
-    const rows: CellValue[][] = [[L(lang, 'Code', '码'), L(lang, 'Level', '层级'), L(lang, 'Parent', '上级码'), L(lang, 'Definition', '定义'), L(lang, 'Passages', '段落数'), L(lang, 'Documents', '文档数'), L(lang, 'Cases', '个案数'), L(lang, 'Colour', '颜色')]];
+    const rows: CellValue[][] = [[L(lang, 'Code', '码'), L(lang, 'Level', '层级'), L(lang, 'Parent', '上级码'), L(lang, 'Definition', '定义'), L(lang, 'Passages', '段落数'), L(lang, 'Documents', '文档数'), L(lang, 'Cases', '个案数'), L(lang, 'Passages incl. subcodes', '含子码段落数'), L(lang, 'Cases incl. subcodes', '含子码个案数'), L(lang, 'Colour', '颜色')]];
     for (const { code, depth } of tree) {
       const fq = freq.get(code.id)!;
-      rows.push([code.name, depth + 1, code.parent ? codePath(p, code.parent) : '', code.description, fq.segments, fq.documents, fq.cases, code.color]);
+      rows.push([code.name, depth + 1, code.parent ? codePath(p, code.parent) : '', code.description, fq.segments, fq.documents, fq.cases, fq.segmentsWithChildren, fq.casesWithChildren, code.color]);
     }
-    return writeXlsx([{ name: L(lang, 'Codebook', '码本'), rows, widths: [30, 7, 30, 70, 10, 10, 10, 10] }]);
+    return writeXlsx([{ name: L(lang, 'Codebook', '码本'), rows, widths: [30, 7, 30, 70, 10, 10, 10, 14, 14, 10] }]);
   }
   // Without cases the program counts documents, and says so
   const byCase = p.cases.length > 0;
@@ -236,16 +238,53 @@ export function codebook(p: Project, lang: Lang, fmt: 'docx' | 'xlsx' | 'qdc'): 
     // The shortest passage that still says something
     const ex = retrieve(p, code.id, {}, false, 0).filter((s) => s.text.length >= 25).sort((a, b) => a.text.length - b.text.length)[0];
     const quote = ex ? `“${oneLine(ex.text).slice(0, 220)}${ex.text.length > 220 ? '…' : ''}” (${where(p, ex, ex.doc)})` : '';
-    rows.push([`${'    '.repeat(depth)}${code.name}`, code.description, quote, String(fq.segments), String(byCase ? fq.cases : fq.documents)]);
+    rows.push([`${'    '.repeat(depth)}${code.name}`, code.description, quote, String(fq.segmentsWithChildren), String(byCase ? fq.casesWithChildren : fq.documentsWithChildren)]);
   }
   return writeDocx(
     [
       { kind: 'title', text: `${p.name}: ${L(lang, 'codebook', '码本')}` },
-      { kind: 'note', text: L(lang, `${p.codes.length} ${p.codes.length === 1 ? 'code' : 'codes'}. Overlapping passages of one code count once. Exported from Qualsmith ${APP_VERSION} on ${new Date().toISOString().slice(0, 10)}.`, `共 ${p.codes.length} 个码。同一个码的重叠段落只算一次。由 Qualsmith ${APP_VERSION} 于 ${new Date().toISOString().slice(0, 10)} 导出。`) },
+      { kind: 'note', text: L(lang, `${p.codes.length} ${p.codes.length === 1 ? 'code' : 'codes'}. Overlapping passages of one code count once.${p.codes.some((c) => c.parent) ? ' The numbers of a code include its subcodes.' : ''} Exported from Qualsmith ${APP_VERSION} on ${new Date().toISOString().slice(0, 10)}.`, `共 ${p.codes.length} 个码。同一个码的重叠段落只算一次。${p.codes.some((c) => c.parent) ? '上级码的数字包含子码。' : ''}由 Qualsmith ${APP_VERSION} 于 ${new Date().toISOString().slice(0, 10)} 导出。`) },
       { kind: 'table', rows, widths: [20, 34, 30, 9, 8] },
     ],
     lang,
   );
+}
+
+/** All memos to read: on the project, documents, codes, cases and passages. */
+export function memosDocx(p: Project, lang: Lang): Buffer {
+  const memos = p.memos.filter((m) => m.text.trim());
+  const who = (id: string) => p.users.find((u) => u.id === id)?.name ?? '?';
+  const blocks: Block[] = [
+    { kind: 'title', text: `${p.name}: ${L(lang, 'memos', '备忘')}` },
+    { kind: 'note', text: L(lang, `${memos.length} ${memos.length === 1 ? 'memo' : 'memos'}. Exported from Qualsmith ${APP_VERSION} on ${new Date().toISOString().slice(0, 10)}.`, `共 ${memos.length} 条备忘。由 Qualsmith ${APP_VERSION} 于 ${new Date().toISOString().slice(0, 10)} 导出。`) },
+  ];
+  const part = (title: string, l: typeof memos, head: (m: (typeof memos)[number]) => string, quote?: (m: (typeof memos)[number]) => Block | null) => {
+    if (!l.length) return;
+    blocks.push({ kind: 'h1', text: title });
+    for (const m of l) {
+      blocks.push({ kind: 'h2', text: [head(m), m.title].filter(Boolean).join(': ') || L(lang, 'Memo', '备忘') });
+      const q = quote?.(m);
+      if (q) blocks.push(q);
+      blocks.push({ kind: 'p', text: m.text.trim() }, { kind: 'note', text: `${who(m.user)}, ${m.modified.slice(0, 10)}` });
+    }
+  };
+  const on = (kind: string) => memos.filter((m) => m.target.kind === kind);
+  const place = <T extends { id: string }>(l: T[], kind: string) => l.flatMap((x) => on(kind).filter((m) => m.target.id === x.id));
+  part(L(lang, 'Project', '项目'), on('project'), () => '');
+  part(L(lang, 'Documents', '文档'), place(p.documents, 'document'), (m) => p.documents.find((d) => d.id === m.target.id)!.name);
+  part(L(lang, 'Codes', '码'), place(codeTree(p).map((x) => x.code), 'code'), (m) => codePath(p, m.target.id!));
+  part(L(lang, 'Cases', '个案'), place(p.cases, 'case'), (m) => p.cases.find((c) => c.id === m.target.id)!.name);
+  const coding = (m: (typeof memos)[number]) => p.codings.find((k) => k.id === m.target.id)!;
+  part(
+    L(lang, 'Passages', '段落'),
+    place(p.codings, 'coding'),
+    (m) => codePath(p, coding(m).code),
+    (m) => {
+      const s = retrieve(p, coding(m).code, { docs: [coding(m).doc], suggestions: true }, false, 0).find((x) => x.codings.includes(coding(m).id));
+      return s ? { kind: 'quote', text: `“${s.text.trim()}”`, source: `— ${where(p, s, s.doc)}` } : null;
+    },
+  );
+  return writeDocx(blocks, lang);
 }
 
 /** Analysis tables in one workbook: frequencies, co-occurrence, code × case, and (if there are two coders) agreement. */
@@ -301,8 +340,8 @@ export function auditCsv(p: Project): string {
 
 // ---------- One entry point for the interface and the MCP server ----------
 
-export type ExportKind = 'words-xlsx' | 'quotes-docx' | 'quotes-xlsx' | 'codebook-docx' | 'codebook-xlsx' | 'codebook-qdc' | 'analysis-xlsx' | 'qdpx' | 'ai-statement' | 'audit-csv' | 'project';
-export const EXPORT_KINDS: ExportKind[] = ['words-xlsx', 'quotes-docx', 'quotes-xlsx', 'codebook-docx', 'codebook-xlsx', 'codebook-qdc', 'analysis-xlsx', 'qdpx', 'ai-statement', 'audit-csv', 'project'];
+export type ExportKind = 'words-xlsx' | 'memos-docx' | 'quotes-docx' | 'quotes-xlsx' | 'codebook-docx' | 'codebook-xlsx' | 'codebook-qdc' | 'analysis-xlsx' | 'qdpx' | 'ai-statement' | 'audit-csv' | 'project';
+export const EXPORT_KINDS: ExportKind[] = ['words-xlsx', 'memos-docx', 'quotes-docx', 'quotes-xlsx', 'codebook-docx', 'codebook-xlsx', 'codebook-qdc', 'analysis-xlsx', 'qdpx', 'ai-statement', 'audit-csv', 'project'];
 
 export function makeExport(
   p: Project,
@@ -320,6 +359,8 @@ export function makeExport(
       return { fileName: `${base} ${L(lang, 'codebook', '码本')}.docx`, data: codebook(p, lang, 'docx') };
     case 'codebook-xlsx':
       return { fileName: `${base} ${L(lang, 'codebook', '码本')}.xlsx`, data: codebook(p, lang, 'xlsx') };
+    case 'memos-docx':
+      return { fileName: `${base} ${L(lang, 'memos', '备忘')}.docx`, data: memosDocx(p, lang) };
     case 'codebook-qdc':
       return { fileName: `${base} ${L(lang, 'codebook', '码本')}.qdc`, data: codebook(p, lang, 'qdc') };
     case 'analysis-xlsx':

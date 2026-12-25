@@ -4,6 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { Check, X, Trash2, Quote, Search, Sparkles, ChevronUp, ChevronDown, Wand2, FileUp, MoveHorizontal } from 'lucide-react';
 import { codePath, codeTree, caseOfDoc, descendants, type Coding, type Project } from '../../core/model.ts';
 import { bySpeaker, speakerCases, speakers, speakersIn, casesIn } from '../../core/speakers.ts';
+import { regions, retrieve } from '../../core/analysis.ts';
 import * as ops from '../../core/ops.ts';
 import { paragraphs } from '../../core/paragraphs.ts';
 import { useCtx } from './Workspace.tsx';
@@ -349,8 +350,9 @@ export function DocView({ onImport }: { onImport: () => void }) {
                       if (k) setAt({ pos: k.start, ids: [k.id] });
                     }}
                   >
+                    {several && <span className="stripe-who">{[...s.who][0]?.toUpperCase()}</span>}
                     {/* A name that would be cut to a few letters helps nobody: it is in the tooltip */}
-                    {s.height >= Math.min(90, [...s.label].reduce((n, ch) => n + (ch > '\u2fff' ? 10.5 : 5.6), 4)) && <span className="stripe-label">{s.label}</span>}
+                    {s.height >= (several ? 13 : 0) + Math.min(90, [...s.label].reduce((n, ch) => n + (ch > '\u2fff' ? 10.5 : 5.6), 4)) && <span className={`stripe-label${several ? ' below' : ''}`}>{s.label}</span>}
                   </button>
                 ))}
             </div>
@@ -558,8 +560,7 @@ function Inspector({ atCodings, onCloseAt, onResize, users }: { atCodings: Codin
   if (selCode) {
     const c = p.codes.find((x) => x.id === selCode);
     if (c) {
-      const family = descendants(p, c.id);
-      const here = p.codings.filter((k) => k.doc === d.id && family.has(k.code)).sort((a, b) => a.start - b.start);
+      const here = retrieve(p, c.id, { docs: [d.id], suggestions: true }, true, 0);
       const codeMemo = p.memos.find((m) => m.target.kind === 'code' && m.target.id === c.id);
       return (
         <aside className="inspector">
@@ -586,8 +587,8 @@ function Inspector({ atCodings, onCloseAt, onResize, users }: { atCodings: Codin
           <h4>{t('inThisDoc', { n: here.length })}</h4>
           <ul className="mini-list">
             {here.map((k) => (
-              <li key={k.id}>
-                <button type="button" className="mini-quote" onClick={() => openDoc(d.id, [k.start, k.end])}>
+              <li key={k.coding}>
+                <button type="button" className="mini-quote" title={k.coders.join(', ')} onClick={() => openDoc(d.id, [k.start, k.end])}>
                   {k.status === 'suggested' && <Sparkles size={11} className="ai-ico" />}
                   {k.code !== c.id && <span className="tag">{p.codes.find((x) => x.id === k.code)?.name}</span>}
                   {k.end - k.start > 160 ? d.text.slice(k.start, k.start + 160).trimEnd() + '…' : d.text.slice(k.start, k.end)}
@@ -607,7 +608,7 @@ function Inspector({ atCodings, onCloseAt, onResize, users }: { atCodings: Codin
   const group = ops.groupDocuments(p).find((g) => g.doc.id === d.id);
   const memo = p.memos.find((m) => m.target.kind === 'document' && m.target.id === d.id);
   const used = new Map<string, number>();
-  for (const k of p.codings) if (k.doc === d.id && k.status === 'confirmed') used.set(k.code, (used.get(k.code) ?? 0) + 1);
+  for (const [c, byDoc] of regions(p, { docs: [d.id] })) used.set(c, byDoc.get(d.id)?.length ?? 0);
   return (
     <aside className="inspector">
       <header className="insp-head">

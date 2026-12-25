@@ -159,7 +159,7 @@ export function exportProject(p: Project): { files: RefiFile[]; report: string[]
   if (p.memos.length) {
     out('<Notes>');
     for (const m of p.memos) {
-      const title = m.title || (m.target.kind === 'case' ? `Memo on case ${p.cases.find((c) => c.id === m.target.id)?.name ?? ''}` : 'Memo');
+      const title = m.title || (m.target.kind === 'case' ? `Memo on case ${p.cases.find((c) => c.id === m.target.id)?.name ?? ''}` : m.target.kind === 'code' ? `Memo on code ${p.codes.find((c) => c.id === m.target.id)?.name ?? ''}` : m.target.kind === 'document' ? `Memo on ${p.documents.find((d) => d.id === m.target.id)?.name ?? ''}` : m.target.kind === 'coding' ? 'Memo on a passage' : 'Memo').slice(0, 200);
       out(`<Note guid="${g(m.id)}" name="${escapeAttr(title)}" creatingUser="${user(m.user)}" creationDateTime="${xmlDate(m.modified)}"><PlainTextContent>${escapeXml(m.text)}</PlainTextContent></Note>`);
     }
     out('</Notes>');

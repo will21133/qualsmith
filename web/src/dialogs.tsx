@@ -1,12 +1,13 @@
 // Dialogs: connect an AI assistant (MCP), edit a code, merge codes, add a coder. Logo and saved-file toast.
 import { useEffect, useState } from 'react';
 import { Copy } from 'lucide-react';
-import { codePath, codeTree, descendants, PALETTE, newId, type Code } from '../../core/model.ts';
+import { codePath, codeTree, descendants, nextColor, PALETTE, newId, type Code } from '../../core/model.ts';
 import * as ops from '../../core/ops.ts';
 import { api, type Info, type Saved } from './api.ts';
 import { t, errText } from './i18n.ts';
 import { Modal, toast } from './ui.tsx';
-import { useCtx } from './Workspace.tsx';
+import { amount, useCtx } from './Workspace.tsx';
+import { retrieve } from '../../core/analysis.ts';
 import { Textarea } from './DocView.tsx';
 
 export function Logo({ small }: { small?: boolean }) {
@@ -87,9 +88,10 @@ export function CodeDialog({
   const { p } = useCtx();
   const [name, setName] = useState(code?.name ?? '');
   const [desc, setDesc] = useState(code?.description ?? '');
-  const [color, setColor] = useState(code?.color ?? (parent ? (p.codes.find((c) => c.id === parent)?.color ?? PALETTE[0]) : PALETTE[p.codes.filter((c) => !c.parent).length % PALETTE.length]));
+  const [color, setColor] = useState(code?.color ?? (parent ? (p.codes.find((c) => c.id === parent)?.color ?? PALETTE[0]) : nextColor(p)));
   const [par, setPar] = useState<string | null>(code ? code.parent : (parent ?? null));
   const blocked = code ? descendants(p, code.id) : new Set<string>();
+  const twin = p.codes.find((c) => c.id !== code?.id && c.parent !== par && c.name.toLowerCase() === name.trim().toLowerCase());
   const save = () => {
     if (!name.trim()) return;
     if (onSave({ name: name.trim(), description: desc, color, parent: par })) onClose();
@@ -121,6 +123,7 @@ export function CodeDialog({
           <span>{t('codeName')}</span>
           <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
         </label>
+        {twin && <p className="muted small">{t('sameNameElsewhere', { path: codePath(p, twin.id) })}</p>}
         <label className="field">
           <span>{t('definition')}</span>
           <textarea className="input textarea" rows={4} value={desc} placeholder={t('definitionHint')} onChange={(e) => setDesc(e.target.value)} />
@@ -197,7 +200,7 @@ export function MergeDialog({ from, onClose }: { from: Code; onClose: () => void
   const blocked = descendants(p, from.id);
   const options = codeTree(p).filter(({ code: c }) => !blocked.has(c.id));
   const [into, setInto] = useState('');
-  const n = p.codings.filter((k) => k.code === from.id).length;
+  const n = amount(retrieve(p, from.id, {}, false, 0).length, p.codings.filter((k) => k.code === from.id).length);
   return (
     <Modal
       title={t('mergeTitle', { name: from.name })}

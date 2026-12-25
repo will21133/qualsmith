@@ -10,7 +10,7 @@
 // from an AI assistant to the latest version of the file without conflicts.
 import { z } from 'zod';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.1.1';
 export const FILE_EXT = '.qualsmith';
 export const FORMAT = 'qualsmith';
 

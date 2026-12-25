@@ -37,7 +37,7 @@ It is also the first QDA tool designed around **AI assistance that the researche
 | **Import** | Word (.docx), PDF (text layer), plain text, RTF, OpenDocument (.odt); UTF-8, UTF-16, GB18030 (Chinese Windows) and Windows-1252 text. Drag and drop. |
 | **Coding** | Select text and type a code name (or pick a recent one with 1–9); select text and click a code; in vivo codes from the selected words. Overlapping codes, coding stripes in the margin, paragraph numbers, find in document. Full undo and redo. |
 | **Codebook** | Nested codes (drag to move), colours, definitions with inclusion and exclusion criteria; merge, move and delete codes. Export as Word, Excel or REFI-QDA codebook (.qdc). |
-| **Memos** | On the project, a document, a code, a case or a single coded passage. |
+| **Memos** | On the project, a document, a code, a case or a single coded passage; all of them as one Word file. |
 | **Cases and attributes** | One case per participant, with attributes such as gender, age or school; import the attribute table from Excel or CSV. **Focus groups**: speaker labels (`Leo:`, `[00:12:31] Leo:`, `Leo 0:12`) are recognised, and each passage counts for the person who said it. |
 | **Text search** | Every place where a word or phrase occurs in all documents, with its context, speaker and codes. |
 | **Coded passages** | Everything coded with a code (and its subcodes), with context, document, case and paragraph; filter by attribute or coder; export quotes to Word or Excel. |
@@ -121,7 +121,7 @@ Yes, natively, and on Intel Macs and Windows.
 Import your transcripts, read and code them (create codes as you go, or start from a codebook), write memos about patterns, group codes under broader themes by dragging them in the code tree, and use **Coded passages** to review everything under a theme. **Frequencies** and **Matrix** show how many participants, and which groups, mention each theme.
 
 **How do I calculate inter-coder reliability (Cohen's kappa)?**
-Add a second coder ("Coding as…" at the top), let them code the same documents under their own name with "Only mine" ticked, then open **Analysis → Agreement**. Qualsmith reports kappa for each code, computed on characters as in NVivo, with the counts behind it.
+Add a second coder ("Coding as…" at the top), let them code the same documents under their own name ("Only mine" is ticked for them, so they do not see your codes), then open **Analysis → Agreement**. Qualsmith reports kappa for each code, computed on characters as in NVivo, with the counts behind it.
 
 **Can AI code my interviews?**
 An AI assistant can suggest codings through MCP, but you decide: each suggestion shows the quote and a reason, and counts only after you accept it. Turn AI access on only if your ethics approval and consent allow the text to be processed by the AI service you use.

@@ -384,3 +384,41 @@ test('round 2 (interface test): attributes join existing cases, exports include 
   const w = A.wordFrequency(p, { withoutSpeaker: 'Interviewer' }).map((x) => x.word);
   assert.ok(!w.includes('hello') && w.includes('watched'));
 });
+
+test('round 3 (interface test): together means the same coder, long names are refused, themes and memos in exports', async () => {
+  const { makeExport } = await import('../app/exporters.ts');
+  const { ZipReader } = await import('../app/zip.ts');
+  const s = sample();
+  let { p } = s;
+  const ben = ops.ensureUser(p, 'Ben', 'human');
+  p = ap(p, ben.change);
+  const text = p.documents[0].text;
+  const at = text.indexOf('My teacher');
+  const code = (c: string, u: string, a: number, b: number) => (p = ap(p, ops.codeSpan(p, { doc: s.d1.id, start: a, end: b, code: c, user: u }).change));
+  // The coders disagree about the same words
+  code(s.emo.id, s.ana.id, at, at + 20);
+  code(s.load.id, ben.user.id, at, at + 20);
+  const pair = (q: Project) => A.cooccurrence(q, [s.emo.id, s.load.id]);
+  assert.deepEqual(pair(p).cells, [[1, 0], [0, 1]]);
+  assert.deepEqual(pair(p).docs, [[1, 0], [0, 1]]);
+  // Once one of them uses both codes, they occur together, and count once
+  code(s.load.id, s.ana.id, at, at + 10);
+  assert.deepEqual(pair(p).cells, [[1, 1], [1, 1]]);
+  code(s.emo.id, ben.user.id, at, at + 20);
+  assert.deepEqual(pair(p).cells, [[1, 1], [1, 1]]);
+
+  assert.throws(() => ops.addCode(p, { name: 'x'.repeat(201), user: s.ana.id }), /201 characters/);
+  assert.throws(() => ops.updateCode(p, s.emo.id, { name: 'x'.repeat(260) }), /at most 200/);
+
+  p = ap(p, ops.writeMemo(p, { target: { kind: 'project' }, title: 'Plan', text: 'Start with the first interview.', user: s.ana.id }).change);
+  p = ap(p, ops.writeMemo(p, { target: { kind: 'code', id: s.emo.id }, text: 'Split later?', user: s.ana.id }).change);
+  p = ap(p, ops.writeMemo(p, { target: { kind: 'coding', id: p.codings[0].id }, text: 'Strong example.', user: ben.user.id }).change);
+  const doc = (kind: any) => new ZipReader(makeExport(p, kind, { lang: 'en' }).data as Buffer).text('word/document.xml')!.replace(/<[^>]+>/g, '|');
+  const memos = doc('memos-docx');
+  for (const x of ['Start with the first interview.', 'Split later?', 'Strong example.', 'My teacher stayed', 'Ben, 20']) assert.ok(memos.includes(x), x);
+  assert.match(doc('quotes-docx'), /Teacher support \(1 in subcodes\)/);
+  assert.match(doc('codebook-docx'), /include its subcodes/);
+  const words = A.wordFrequency({ ...p, documents: [{ ...p.documents[0], text: 'I don’t know. I don\'t think it\'s teacher\'s work, teachers can\'t.' }] }).map((w) => w.word);
+  assert.ok(!words.some((w) => /^(don't|it's|can't)$/.test(w)), words.join());
+  assert.ok(words.includes("teacher's"));
+});
