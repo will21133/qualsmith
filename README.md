@@ -1,36 +1,56 @@
-<p align="center">
-  <img src="src-tauri/icons/128x128.png" width="96" height="96" alt="Qualsmith icon">
-</p>
+# Qualsmith
 
-<h1 align="center">Qualsmith</h1>
+For the stage of a thesis where the interviews are done and someone has to make sense of them. You mark passages, give them codes, group the codes into themes, and get your quotes back sorted, with who said them. Free, for Mac and Windows.
 
-<p align="center">
-  <b>Free, open-source qualitative data analysis (QDA) software for Mac and Windows, a modern alternative to NVivo, ATLAS.ti and MAXQDA, with an MCP server so AI assistants can suggest codes that you review.</b><br>
-  Code interview transcripts, build a codebook, write memos, retrieve quotes, count codes by participant, compare coders with Cohen's kappa, and exchange projects through REFI-QDA (.qdpx).
-</p>
+[**Download**](https://github.com/will21133/qualsmith/releases/latest) · [中文](docs/README.zh-CN.md)
 
-<p align="center">
-  <a href="https://github.com/will21133/qualsmith/releases/latest">Download</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#use-with-ai-assistants-mcp">AI / MCP</a> ·
-  <a href="#exchange-with-nvivo-atlasti-and-maxqda">REFI-QDA</a> ·
-  <a href="#faq">FAQ</a> ·
-  <a href="docs/README.zh-CN.md">中文说明</a>
-</p>
+![Coding a passage of an interview, reading all passages of a theme, comparing groups, exporting](docs/images/demo.gif)
 
-<p align="center">
-  <img src="docs/images/screenshot.jpg" width="900" alt="Qualsmith: an interview transcript with highlighted codes, coding stripes in the margin, the code tree on the left and an AI suggestion with its quote and reason on the right">
-</p>
+NVivo, ATLAS.ti and MAXQDA do this too, and more. They also cost money every year. Qualsmith covers the part that most student projects need, and your transcripts stay on your computer.
 
-## What is Qualsmith?
+## From transcript to chapter
 
-Qualsmith is a desktop app for **coding qualitative data**: interview and focus-group transcripts, open survey answers, field notes and documents. You highlight a passage, give it a code, and build up a codebook of themes; then you read everything coded with a theme, see how many participants mentioned it, compare groups, and export quotes for your thesis or article.
+1. **Drop in the transcripts.** Word, PDF with selectable text, or plain text.
+2. **Read and code.** Select a sentence, type a name, press Enter. Codes can overlap, be renamed, merged, or dragged under a theme later. Everything can be undone.
+3. **Read across interviews.** Pick a theme and all its passages stand in one list, with the person and the paragraph.
+4. **Count carefully.** How many participants mention it? Do first-years differ from final-years? A table says so, and a click on any number shows the passages behind it.
+5. **Write.** Quotes and codebook go to Word. The codebook can go straight into the appendix.
 
-It is made for students and researchers in sociology, education, psychology, nursing, communication, management and other fields who would otherwise need a paid licence for NVivo, ATLAS.ti or MAXQDA (about US$100–140 a year for students), or who find free tools hard to install. Qualsmith is free, open source, runs offline, and keeps your data on your computer.
+**Focus groups:** speakers are recognised from labels such as `Ana:` and counted as separate people.
 
-It is also the first QDA tool designed around **AI assistance that the researcher controls**: an AI assistant (for example Claude) connected through MCP can read the projects you allow and suggest codings. Every suggestion quotes the passage and gives a reason, and counts only after you accept it. All of it is recorded in an audit log, which Qualsmith turns into a draft statement of AI use for your methods section.
+**Two coders:** the second one starts without seeing the first one's codes. You get Cohen's kappa for each code, calculated on characters as NVivo does, and a list of the passages you disagree on.
 
-## Features
+## Before you rely on it
+
+- It does **not** transcribe recordings, and it cannot code audio, video or pictures.
+- You cannot fix typos in a transcript after importing it, so tidy it first.
+- It is an early version. Your work is saved as you type and backed up automatically, but keep your own copies as well.
+- Projects can be exchanged with NVivo, ATLAS.ti and MAXQDA as REFI-QDA files (`.qdpx`). Reading was tested with real MAXQDA and ATLAS.ti projects, and exported files follow the official format, but I have not opened one in NVivo itself. Try it before you depend on it.
+
+Other free options: [QualCoder](https://github.com/ccbogel/QualCoder) handles audio and video and does more; [Taguette](https://www.taguette.org) is simpler, for highlighting and exporting.
+
+## Install
+
+[Download](https://github.com/will21133/qualsmith/releases/latest) `arm64.dmg` for a Mac with an M-series chip, `x86_64.dmg` for a Mac with Intel, or `x64-setup.exe` for Windows 10 or 11. Then choose **Try the example** to look around with three short invented interviews.
+
+The first start brings a warning, because I have not bought a developer certificate. Mac: **System Settings → Privacy & Security → Open Anyway**. Windows: **More info → Run anyway**. The installers are built in public by [GitHub Actions](https://github.com/will21133/qualsmith/actions).
+
+## AI, only if you want it
+
+By default nothing is shared with anyone. If your ethics approval and your participants' consent allow it, you can switch on access for one project and let an assistant such as Claude **suggest** codes. Each suggestion quotes the passage and gives a reason, and counts only after you accept it. The log of what it did can be exported for your methods section. [How that works](docs/ai-assistants.md).
+
+## FAQ
+
+**Is this really a replacement for NVivo?** For coding text, themes, counts, coder agreement and quotes, yes. For audio, video, surveys at scale, charts and maps, no.
+
+**Where is my data?** In `Documents/Qualsmith`, one file for each project. Nothing is uploaded and there is no account.
+
+**How is kappa calculated?** Every character of a document counts as coded or not coded with a code by each person. The counts are shown next to the result, so you can check it by hand.
+
+**Something is wrong or missing.** [Open an issue](https://github.com/will21133/qualsmith/issues). Please remove names and other personal details from anything you attach: issues are public.
+
+<details>
+<summary><b>Everything it can do, in detail</b></summary>
 
 | | |
 |---|---|
@@ -50,116 +70,27 @@ It is also the first QDA tool designed around **AI assistance that the researche
 | **AI (MCP)** | AI access switched on per project; suggestions with quotes and reasons; accept or reject one by one; separate AI coder; audit log; draft statement of AI use. |
 | **Languages** | English and Simplified Chinese interface; Chinese, English and any other language in documents. |
 
-## Download
+</details>
 
-Get the installer from the [latest release](https://github.com/will21133/qualsmith/releases/latest):
+## Running from source
 
-- **macOS** (Apple silicon and Intel): `Qualsmith_x.y.z_arm64.dmg` or `_x86_64.dmg`. Open the disk image and drag Qualsmith to Applications. The app is not notarised yet, so the first time, right-click Qualsmith and choose **Open**.
-- **Windows 10 and 11**: `Qualsmith_x.y.z_x64-setup.exe`. Installs for the current user, no administrator rights needed.
-
-Projects are saved in `Documents/Qualsmith`, with automatic backups in its `.backups` folder. Every Windows build is installed and started automatically on GitHub Actions, which opens the example project, extracts text and exports a Word report and a REFI-QDA project before the installer is published.
-
-## Use with AI assistants (MCP)
-
-1. In Qualsmith, open the project and switch on **AI access** (the AI tab). Projects without it stay invisible to AI.
-2. Click **Connect AI**. It shows the exact configuration for your computer. For **Claude Desktop**, add it under *Settings → Developer → Edit Config*:
-
-```json
-{
-  "mcpServers": {
-    "qualsmith": {
-      "command": "/Applications/Qualsmith.app/Contents/Resources/resources/node",
-      "args": ["/Applications/Qualsmith.app/Contents/Resources/resources/server/mcp.mjs"]
-    }
-  }
-}
-```
-
-For **Claude Code**:
-
-```bash
-claude mcp add qualsmith -- /Applications/Qualsmith.app/Contents/Resources/resources/node /Applications/Qualsmith.app/Contents/Resources/resources/server/mcp.mjs
-```
-
-Then ask, for example:
-
-> In my Qualsmith project "Thesis", read the interview with P03 and suggest codes from my codebook, with a reason for each.
-
-> Which themes come up most often among the participants who work part-time? Quote them with document and paragraph.
-
-The suggestions appear in Qualsmith, where you accept or reject each one. The assistant cannot code by itself, and anything it reports (quotes, counts, kappa) comes from Qualsmith's own queries.
-
-| Tool | What it does |
-|---|---|
-| `list_projects`, `create_project`, `project_overview` | Projects, and whether AI access is on |
-| `import_documents`, `list_documents`, `read_document`, `search_text` | Documents as numbered paragraphs, with their codings |
-| `list_codes`, `create_codes`, `update_code` | The codebook with definitions and counts |
-| `suggest_codings`, `list_suggestions`, `review_suggestions`, `suggestion_history` | Suggestions with exact quotes and reasons, for the researcher to review; what happened to each |
-| `get_coded_segments`, `code_frequencies`, `codes_by_case`, `co_occurrence`, `coder_agreement`, `word_frequency` | Queries: coded passages with document, case and paragraph; counts by case and attribute; kappa |
-| `write_memo`, `list_memos`, `set_cases` | Memos, cases and attributes |
-| `export`, `ai_use_statement` | Word, Excel and REFI-QDA files; a draft statement of AI use |
-
-**Why suggestions only?** Methodologists ask that AI use in qualitative research be transparent and that decisions stay with the researcher; some reject generative AI for reflexive thematic analysis altogether. Qualsmith keeps AI off unless you switch it on, records who did what, and lets you compare the AI's coding with yours (kappa), so you can report exactly how it was used.
-
-## Exchange with NVivo, ATLAS.ti and MAXQDA
-
-Qualsmith reads and writes **REFI-QDA** project files (`.qdpx`), the exchange standard supported by NVivo, ATLAS.ti, MAXQDA, QualCoder, Quirkos and others, and REFI-QDA codebooks (`.qdc`).
-
-- Export is validated against the official QDA-XML schema in the test suite.
-- Positions are written in Unicode code points as the standard requires, so text with emoji or rare Chinese characters stays aligned; Windows line endings and byte-order marks are handled, including ATLAS.ti's way of counting them.
-- Import was tested with real exports from MAXQDA 2020 and ATLAS.ti 26 published on Zenodo (every coded passage lands on the right text). What cannot be imported (audio, video, images, sets) is listed after import.
-
-## FAQ
-
-**Is there a free alternative to NVivo?**
-Yes. Qualsmith is free and open source (GPL-3.0) and covers what most theses need: importing transcripts, coding, a nested codebook, memos, cases and attributes, retrieving coded passages, frequencies, matrices, coder agreement and exporting quotes. Projects can be moved to and from NVivo with REFI-QDA files.
-
-**Does it work on a Mac with Apple silicon?**
-Yes, natively, and on Intel Macs and Windows.
-
-**How do I do thematic analysis in Qualsmith?**
-Import your transcripts, read and code them (create codes as you go, or start from a codebook), write memos about patterns, group codes under broader themes by dragging them in the code tree, and use **Coded passages** to review everything under a theme. **Frequencies** and **Matrix** show how many participants, and which groups, mention each theme.
-
-**How do I calculate inter-coder reliability (Cohen's kappa)?**
-Add a second coder ("Coding as…" at the top), let them code the same documents under their own name ("Only mine" is ticked for them, so they do not see your codes), then open **Analysis → Agreement**. Qualsmith reports kappa for each code, computed on characters as in NVivo, with the counts behind it.
-
-**Can AI code my interviews?**
-An AI assistant can suggest codings through MCP, but you decide: each suggestion shows the quote and a reason, and counts only after you accept it. Turn AI access on only if your ethics approval and consent allow the text to be processed by the AI service you use.
-
-**Is my data uploaded anywhere?**
-No. Qualsmith runs on your computer and does not send your data anywhere. Only if you connect an AI assistant and switch on AI access for a project can that assistant read the project.
-
-**How do I cite Qualsmith?**
-Use the metadata in [CITATION.cff](CITATION.cff) (GitHub shows a "Cite this repository" button).
-
-## Build from source
-
-Requirements: Node.js 22.18 or newer; for the desktop app also Rust (stable).
+Node.js 22.18 or newer.
 
 ```bash
 git clone https://github.com/will21133/qualsmith.git
-cd qualsmith
-npm install
-npm test          # model, analysis, kappa, REFI-QDA (schema + real files), file formats, HTTP service, a full MCP session
-npm run app       # opens Qualsmith in your browser at http://127.0.0.1:5588
-npm run desktop   # macOS app and disk image
-npm run desktop:win   # Windows installer (run on Windows)
+cd qualsmith && npm install
+npm run app     # opens in your browser
+npm test
 ```
 
-Project layout: `core/` project model, coding operations, analysis, REFI-QDA (pure TypeScript); `app/` local service, file import and export; `mcp/` MCP server; `web/` React interface; `src-tauri/` desktop shell.
+## How it was made
+
+I am a student and wrote this with a lot of help from AI coding tools; the commit history shows it. What has to be right is tested: kappa against NVivo's published example, exports against the official REFI-QDA schema, imports against real projects from other programs.
 
 ## Related tools
 
 From the same author, all free and open source ([website](https://will21133.github.io)): [Plotsmith](https://github.com/will21133/plotsmith) (scientific figures and curve fitting) · [Semsmith](https://github.com/will21133/semsmith) (structural equation models) · [Powersmith](https://github.com/will21133/powersmith) (sample size and power) · [DOEsmith](https://github.com/will21133/doesmith) (design of experiments, response surfaces) · [Effismith](https://github.com/will21133/effismith) (efficiency analysis, DEA) · [Tidysmith](https://github.com/will21133/tidysmith) (data cleaning) · [Tracesmith](https://github.com/will21133/tracesmith) (numbers from chart images) · [Phylo Studio](https://github.com/will21133/phylo-studio) (phylogenetic trees).
 
-## Contributing
+## Licence
 
-Bug reports and feature requests are welcome in [Issues](https://github.com/will21133/qualsmith/issues). If a REFI-QDA file from another program does not import correctly, please say which program and version made it. Pull requests should keep `npm test` and `npm run typecheck` passing.
-
-## Citing Qualsmith
-
-If Qualsmith helped your work, you can cite it using the metadata in [CITATION.cff](CITATION.cff).
-
-## License
-
-[GNU General Public License v3.0 or later](LICENSE). Third-party components are listed in the desktop app under `resources/licenses`. The REFI-QDA schemas and the MAXQDA test project in `tests/fixtures/refi` keep their own licences (see the README there).
+[GPL-3.0](LICENSE). To cite it, use the [citation file](CITATION.cff). The REFI-QDA schemas and the MAXQDA test project in `tests/fixtures/refi` keep their own licences.
