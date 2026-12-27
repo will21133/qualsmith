@@ -44,7 +44,7 @@ const en = {
   me: 'Me',
 
   // Home
-  homeTitle: 'Qualitative analysis, on your computer',
+  homeTitle: 'Coding interviews and focus groups',
   homeSub: 'Code interview transcripts, build a codebook, retrieve quotes, compare coders, and exchange projects with NVivo, ATLAS.ti and MAXQDA.',
   newProject: 'New project',
   openProjectFile: 'Open .qdpx or .qualsmith',
@@ -389,7 +389,7 @@ const zh: Dict = {
   next: '下一个',
   me: '我',
 
-  homeTitle: '在自己电脑上做质性分析',
+  homeTitle: '访谈和焦点小组编码',
   homeSub: '给访谈稿编码、建立码本、按码提取引文、比较编码者一致性，并可与 NVivo、ATLAS.ti、MAXQDA 交换项目。',
   newProject: '新建项目',
   openProjectFile: '打开 .qdpx 或 .qualsmith',

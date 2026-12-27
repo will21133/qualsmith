@@ -1,7 +1,7 @@
 // Queries: retrieve segments by code, frequencies, code × case/attribute matrix, co-occurrence,
 // inter-coder agreement, word frequency.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Download, Search, Sparkles, Info, X } from 'lucide-react';
+import { ChevronRight, Download, Search, Info, X, Bot } from 'lucide-react';
 import { codePath, codeTree } from '../../core/model.ts';
 import * as A from '../../core/analysis.ts';
 import { bySpeaker } from '../../core/speakers.ts';
@@ -188,7 +188,7 @@ function Retrieve({ preset }: { preset: Preset }) {
                 <span className="spacer" />
                 {s.status === 'suggested' && (
                   <span className="tag ai">
-                    <Sparkles size={11} /> {t('suggestion')}
+                    <Bot size={11} /> {t('suggestion')}
                   </span>
                 )}
                 <span className="muted small" title={s.differ ? t('differentLimits') : undefined}>

@@ -1,7 +1,7 @@
 // Reading and coding a document: highlights, coding stripes in the margin, a popover to code the selected
 // text, and an inspector for the codings at a place, the selected code, or the document.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, X, Trash2, Quote, Search, Sparkles, ChevronUp, ChevronDown, Wand2, FileUp, MoveHorizontal } from 'lucide-react';
+import { Check, X, Trash2, Quote, Search, ChevronUp, ChevronDown, Wand2, FileUp, MoveHorizontal, Bot } from 'lucide-react';
 import { codePath, codeTree, caseOfDoc, descendants, type Coding, type Project } from '../../core/model.ts';
 import { bySpeaker, speakerCases, speakers, speakersIn, casesIn } from '../../core/speakers.ts';
 import { regions, retrieve } from '../../core/analysis.ts';
@@ -589,7 +589,7 @@ function Inspector({ atCodings, onCloseAt, onResize, users }: { atCodings: Codin
             {here.map((k) => (
               <li key={k.coding}>
                 <button type="button" className="mini-quote" title={k.coders.join(', ')} onClick={() => openDoc(d.id, [k.start, k.end])}>
-                  {k.status === 'suggested' && <Sparkles size={11} className="ai-ico" />}
+                  {k.status === 'suggested' && <Bot size={11} className="ai-ico" />}
                   {k.code !== c.id && <span className="tag">{p.codes.find((x) => x.id === k.code)?.name}</span>}
                   {k.end - k.start > 160 ? d.text.slice(k.start, k.start + 160).trimEnd() + '…' : d.text.slice(k.start, k.end)}
                 </button>
@@ -748,7 +748,7 @@ function CodingCard({ k, users, onResize }: { k: Coding; users: Map<string, { na
       <p className="muted small">
         {k.status === 'suggested' ? (
           <>
-            <Sparkles size={11} className="ai-ico" /> {t('suggestedBy', { name: u?.name ?? '?' })}
+            <Bot size={11} className="ai-ico" /> {t('suggestedBy', { name: u?.name ?? '?' })}
           </>
         ) : (
           <>

@@ -31,7 +31,7 @@ Other free options: [QualCoder](https://github.com/ccbogel/QualCoder) handles au
 
 ## Install
 
-[Download](https://github.com/will21133/qualsmith/releases/latest) `arm64.dmg` for a Mac with an M-series chip, `x86_64.dmg` for a Mac with Intel, or `x64-setup.exe` for Windows 10 or 11. Then choose **Try the example** to look around with three short invented interviews.
+[Download](https://github.com/will21133/qualsmith/releases/latest) `arm64.dmg` for a Mac with an M-series chip, `x86_64.dmg` for a Mac with Intel, or `x64-setup.exe` for Windows 10 or 11. For Linux there is a `.deb` (Ubuntu 22.04 or newer) and an `.AppImage`. Then choose **Try the example** to look around with three short invented interviews.
 
 The first start brings a warning, because I have not bought a developer certificate. Mac: **System Settings → Privacy & Security → Open Anyway**. Windows: **More info → Run anyway**. The installers are built in public by [GitHub Actions](https://github.com/will21133/qualsmith/actions).
 

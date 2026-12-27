@@ -1,12 +1,14 @@
 // Start page: projects on this computer, new project, open a file, example project.
 import { useEffect, useRef, useState } from 'react';
-import { FolderOpen, Plus, FileUp, Sparkles, MoreHorizontal, BookOpen, Languages } from 'lucide-react';
+import { FolderOpen, Plus, FileUp, MoreHorizontal, BookOpen, Languages, Plug, Bot } from 'lucide-react';
 import { api, fileBase64, type ProjectInfo } from './api.ts';
 import { t, errText, getLang, setLang, useLang, fmtDate } from './i18n.ts';
 import { Confirm, Menu, Modal, toast } from './ui.tsx';
 import { AIDialog, Logo } from './dialogs.tsx';
 import { newId } from '../../core/model.ts';
 import { setCurrentCoder } from './state.ts';
+import exampleEn from './images/example-en.png';
+import exampleZh from './images/example-zh.png';
 
 export function Home({ onOpen }: { onOpen: (id: string) => void }) {
   useLang();
@@ -43,13 +45,13 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
         <Logo />
         <span className="spacer" />
         <button type="button" className="btn ghost" onClick={() => setDialog('ai')}>
-          <Sparkles size={14} /> {t('connectAI')}
+          <Plug size={14} /> {t('connectAI')}
         </button>
         <button type="button" className="btn ghost" title={t('language')} onClick={() => setLang(getLang() === 'zh' ? 'en' : 'zh')}>
           <Languages size={14} /> {getLang() === 'zh' ? 'English' : '中文'}
         </button>
       </header>
-      <main className="home-main">
+      <main className={`home-main${list?.length === 0 ? ' first' : ''}`}>
         <div className="home-intro">
           <h1>{t('homeTitle')}</h1>
           <p className="muted">{t('homeSub')}</p>
@@ -86,12 +88,18 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
           </div>
           <p className="muted small">{t('openHint')}</p>
         </div>
+        {list?.length === 0 ? (
+          <figure className="home-example">
+            <button type="button" onClick={() => void api.example(getLang()).then((r) => onOpen(r.id), (e) => toast(errText(e), 'error'))}>
+              <img src={getLang() === 'zh' ? exampleZh : exampleEn} width={1185} height={840} alt="" />
+              <span>{getLang() === 'zh' ? '示例：三份关于线上学习的访谈。点图片打开。' : 'Example: three interviews about online learning. Click to open it.'}</span>
+            </button>
+          </figure>
+        ) : (
         <section className="home-list">
           <h2>{t('projects')}</h2>
           {list === null ? (
             <p className="muted">{t('loading')}</p>
-          ) : list.length === 0 ? (
-            <p className="muted empty">{t('noProjects')}</p>
           ) : (
             <ul className="project-cards">
               {list.map((p) => (
@@ -106,7 +114,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
                       {fmtDate(p.modified, true)}
                       {p.aiAccess && (
                         <span className="ai-on" title={t('aiAccessOn')}>
-                          <Sparkles size={11} /> AI
+                          <Bot size={11} /> AI
                         </span>
                       )}
                     </span>
@@ -131,6 +139,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
             <FolderOpen size={12} /> {t('openDataFolder')}
           </button>
         </section>
+        )}
       </main>
       {dialog === 'new' && <NewProjectDialog onClose={() => setDialog(null)} onCreated={onOpen} />}
       {dialog && typeof dialog === 'object' && 'who' in dialog && <WhoDialog id={dialog.who} onDone={() => onOpen(dialog.who)} />}

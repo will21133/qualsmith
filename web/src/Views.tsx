@@ -1,6 +1,6 @@
 // Codebook, cases and attributes, memos, and the AI panel (access, suggestions to review, audit log).
 import { useMemo, useRef, useState } from 'react';
-import { Plus, Download, FileUp, Check, X, Sparkles, ShieldCheck, Trash2, Copy } from 'lucide-react';
+import { Plus, Download, FileUp, Check, X, ShieldCheck, Trash2, Copy, Plug, Bot } from 'lucide-react';
 import { codePath, codeTree, type Memo } from '../../core/model.ts';
 import * as ops from '../../core/ops.ts';
 import * as A from '../../core/analysis.ts';
@@ -84,7 +84,7 @@ export function CodebookView() {
                     />
                     {ai.has(c.createdBy) && (
                       <span className="tag ai" title={t('madeByAI')}>
-                        <Sparkles size={10} /> AI
+                        <Bot size={10} /> AI
                       </span>
                     )}
                     </div>
@@ -472,7 +472,7 @@ export function AIView() {
           {p.aiAccess ? t('turnOffAI') : t('turnOnAI')}
         </button>
         <button type="button" className="btn ghost" onClick={() => dialog(<AIDialog onClose={() => dialog(null)} />)}>
-          <Sparkles size={14} /> {t('connectAI')}
+          <Plug size={14} /> {t('connectAI')}
         </button>
       </section>
 
@@ -519,7 +519,7 @@ export function AIView() {
                             </button>
                             <span className="spacer" />
                             <span className="muted small">
-                              <Sparkles size={11} className="ai-ico" /> {users.get(k.user)?.name}
+                              <Bot size={11} className="ai-ico" /> {users.get(k.user)?.name}
                             </span>
                           </div>
                           <p className="seg-text">

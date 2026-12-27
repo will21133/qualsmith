@@ -4,7 +4,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import {
   Undo2,
   Redo2,
-  Sparkles,
   Download,
   FileText,
   Plus,
@@ -21,6 +20,7 @@ import {
   PanelLeft,
   Bot,
   UserRound,
+  Plug,
 } from 'lucide-react';
 import { codeTree, codePath, applyChange, mergeChanges, descendants, normalizeText, type Project, type User, type Change, type Code } from '../../core/model.ts';
 import * as ops from '../../core/ops.ts';
@@ -373,7 +373,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
             title={p.aiAccess ? t('aiAccessOnHint') : t('aiAccessOffHint')}
             onClick={() => setView('ai')}
           >
-            <Sparkles size={14} /> <span className="label">{p.aiAccess ? t('aiOn') : t('aiOff')}</span>
+            <Plug size={14} /> <span className="label">{p.aiAccess ? t('aiOn') : t('aiOff')}</span>
             {suggestions > 0 && <span className="badge ai">{suggestions}</span>}
           </button>
           <Menu

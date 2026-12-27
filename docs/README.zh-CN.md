@@ -31,7 +31,7 @@ NVivo、ATLAS.ti 和 MAXQDA 也能做，功能更多，但每年都要付费。Q
 
 ## 安装
 
-在[下载页](https://github.com/will21133/qualsmith/releases/latest)选文件：M 系列芯片的 Mac 用 `arm64.dmg`，Intel 的 Mac 用 `x86_64.dmg`，Windows 10 / 11 用 `x64-setup.exe`。装好后先打开示例，里面有三段虚构的短访谈，可以随便试。
+在[下载页](https://github.com/will21133/qualsmith/releases/latest)选文件：M 系列芯片的 Mac 用 `arm64.dmg`，Intel 的 Mac 用 `x86_64.dmg`，Windows 10 / 11 用 `x64-setup.exe`。Linux 有 `.deb`（Ubuntu 22.04 或更新）和 `.AppImage`。装好后先打开示例，里面有三段虚构的短访谈，可以随便试。
 
 第一次打开时系统会警告，因为我没有买开发者证书。Mac 请到“系统设置 → 隐私与安全性”点“仍要打开”；Windows 点“更多信息 → 仍要运行”。安装包由 [GitHub Actions](https://github.com/will21133/qualsmith/actions) 公开构建。
 
