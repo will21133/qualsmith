@@ -1,4 +1,4 @@
-# Qualsmith
+# Qualsmith: code interviews and focus groups
 
 For the stage of a thesis where the interviews are done and someone has to make sense of them. You mark passages, give them codes, group the codes into themes, and get your quotes back sorted, with who said them. Free, for Mac and Windows.
 
