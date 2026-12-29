@@ -1,10 +1,11 @@
 // Text from documents: .txt, .md, .docx, .odt, .rtf and .pdf (text layer). Also attribute tables (.csv, .xlsx).
+import { subtitleText } from './subtitles.ts';
 import { extname } from 'node:path';
 import { UserError } from '../core/model.ts';
 import { parseXml, kids, type XmlNode } from '../core/xml.ts';
 import { ZipReader } from './zip.ts';
 
-export const DOC_EXT = ['txt', 'md', 'docx', 'odt', 'rtf', 'pdf'];
+export const DOC_EXT = ['txt', 'md', 'docx', 'odt', 'rtf', 'pdf', 'vtt', 'srt'];
 
 /** Decode text bytes: UTF-8 (with or without BOM), UTF-16 with a BOM, else GB18030 or Windows-1252. */
 export function decodeText(buf: Buffer): string {
@@ -223,6 +224,7 @@ export async function pdfText(buf: Buffer): Promise<{ text: string; pages: numbe
 export async function documentText(name: string, buf: Buffer): Promise<{ text: string; note?: { en: string; zh: string } }> {
   const ext = extname(name).slice(1).toLowerCase();
   if (ext === 'txt' || ext === 'md' || ext === 'text') return { text: decodeText(buf) };
+  if (ext === 'vtt' || ext === 'srt') return { text: subtitleText(name, decodeText(buf)), note: { en: 'Subtitles were joined into turns, each with the time it starts.', zh: '字幕已按说话人合并成段，段首是开始时间。' } };
   if (ext === 'docx') return { text: docxText(buf) };
   if (ext === 'odt') return { text: odtText(buf) };
   if (ext === 'rtf') return { text: rtfText(decodeText(buf)) };

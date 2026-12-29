@@ -23,7 +23,7 @@ import {
   type MemoTarget,
   type Variable,
 } from './model.ts';
-import { speakerCases, speakers } from './speakers.ts';
+import { speakerCases, speakers, turnsOf } from './speakers.ts';
 
 const cleanName = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, LIMITS.name);
 
@@ -213,6 +213,120 @@ export function trimSpan(text: string, start: number, end: number): [number, num
   if (s > 0 && /[\uDC00-\uDFFF]/.test(text[s] ?? '')) s--;
   if (e < text.length && /[\uDC00-\uDFFF]/.test(text[e] ?? '')) e++;
   return [s, e];
+}
+
+// ---------- Correcting the text ----------
+
+/** Words, single Chinese or Japanese characters, runs of spaces, other characters */
+const tokens = (s: string) => s.match(/[\u3040-\u30ff\u3400-\u9fff]|[^\s\p{P}\p{S}\u3040-\u30ff\u3400-\u9fff]+|\s+|[\s\S]/gu) ?? [];
+
+/** What changed between two texts, as replaced pieces of the old one: [start, end, length of the new piece]. */
+export function textEdits(before: string, after: string): [number, number, number][] {
+  const a = tokens(before);
+  const b = tokens(after);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  let x = a.length;
+  let y = b.length;
+  while (x > i && y > i && a[x - 1] === b[y - 1]) x--, y--;
+  const len = (l: string[]) => l.reduce((n, t) => n + t.length, 0);
+  let at = len(a.slice(0, i));
+  const [A, B] = [a.slice(i, x), b.slice(i, y)];
+  if (!A.length && !B.length) return [];
+  if (A.length * B.length > 4_000_000) return [[at, at + len(A), len(B)]];
+  // Longest common subsequence of what is in between. Words count before spaces and punctuation, so that a word is never given up to line up more spaces.
+  const worth = A.map((t) => (/[\p{L}\p{N}]/u.test(t) ? 10_000 : 1));
+  const w = B.length + 1;
+  const best = new Uint32Array((A.length + 1) * w);
+  for (let r = A.length - 1; r >= 0; r--) for (let c = B.length - 1; c >= 0; c--) best[r * w + c] = A[r] === B[c] ? best[(r + 1) * w + c + 1] + worth[r] : Math.max(best[(r + 1) * w + c], best[r * w + c + 1]);
+  const out: [number, number, number][] = [];
+  let r = 0;
+  let c = 0;
+  let open: [number, number, number] | null = null;
+  while (r < A.length || c < B.length) {
+    if (r < A.length && c < B.length && A[r] === B[c]) {
+      open = null;
+      at += A[r].length;
+      r++, c++;
+      continue;
+    }
+    if (!open) out.push((open = [at, at, 0]));
+    if (c >= B.length || (r < A.length && best[(r + 1) * w + c] >= best[r * w + c + 1])) {
+      at += A[r].length;
+      open[1] = at;
+      r++;
+    } else open[2] += B[c++].length;
+  }
+  return out;
+}
+
+/** Places of a word in a text; whole words only where the script separates words. */
+export function placesOf(text: string, word: string): number[] {
+  const out: number[] = [];
+  for (let i = text.indexOf(word); word && i >= 0; i = text.indexOf(word, i + word.length)) {
+    const [s, e] = wholeWords(text, i, i + word.length);
+    if (s === i && e === i + word.length) out.push(i);
+  }
+  return out;
+}
+
+/**
+ * Correct a passage of a document (a typing or transcription error). Codings stay on the words they were on.
+ * With `everywhere`, every other place in the document with the same words is corrected too.
+ */
+export function correctText(p: Project, o: { doc: string; start: number; end: number; text: string; user: string; everywhere?: boolean }): { change: Change; places: number } {
+  const d = p.documents.find((x) => x.id === o.doc);
+  if (!d) throw new UserError('Document not found.', '找不到这个文档。');
+  if (!(o.start >= 0 && o.end <= d.text.length && o.start < o.end)) throw new UserError('Select some text first.', '请先选中一段文字。');
+  const old = d.text.slice(o.start, o.end);
+  const next = o.text.replace(/\r\n?/g, '\n').normalize('NFC').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/\n{3,}/g, '\n\n');
+  if (next === old) return { change: {}, places: 0 };
+  const spots = o.everywhere ? [...new Set([o.start, ...placesOf(d.text, old).filter((i) => i + old.length <= o.start || i >= o.end)])].sort((a, b) => a - b) : [o.start];
+  const inner = textEdits(old, next);
+  const edits = spots.flatMap((i) => inner.map(([a, b, n]) => [i + a, i + b, n] as const));
+  let text = '';
+  let from = 0;
+  for (const i of spots) (text += d.text.slice(from, i) + next), (from = i + old.length);
+  text += d.text.slice(from);
+  if (!text.trim()) throw new UserError('This would leave the document empty. Delete the document instead.', '这样文档就空了。如果不需要它，请直接删除文档。');
+  if (text.length > LIMITS.text) throw new UserError('The document would become too long.', '文档会变得太长。');
+
+  /** Where a coding starts or ends afterwards. One that starts or ends inside a corrected word takes the whole word. */
+  const move = (pos: number, isEnd: boolean) => {
+    let shift = 0;
+    for (const [a, b, n] of edits) {
+      if (isEnd ? pos <= a : pos <= a && a < b) break;
+      if (pos < a) break;
+      if (pos < b) return a + shift + (isEnd ? n : 0);
+      shift += n - (b - a);
+    }
+    return pos + shift;
+  };
+  const codings: Coding[] = [];
+  for (const k of p.codings) {
+    if (k.doc !== d.id) continue;
+    const [start, end] = [move(k.start, false), move(k.end, true)];
+    if (end <= start || !text.slice(start, end).trim())
+      throw new UserError(`This would delete all the words coded "${codePath(p, k.code)}". Remove that coding first if you want this.`, `这会把编码为“${codePath(p, k.code)}”的文字全部删掉。确实要删的话，请先去掉那条编码。`);
+    if (start !== k.start || end !== k.end) codings.push({ ...k, start, end });
+  }
+
+  const doc: Doc = { ...d, text };
+  // A corrected speaker label takes its case along
+  const before = turnsOf(p, d.id);
+  const after = turnsOf({ ...p, documents: p.documents.map((x) => (x.id === d.id ? doc : x)) }, d.id);
+  const names = new Set(after.map((t) => t.name));
+  const renamed = new Map<string, string>();
+  if (before.length === after.length) before.forEach((t, i) => t.name !== after[i].name && !names.has(t.name) && renamed.set(t.name, after[i].name));
+  const cases = p.cases.flatMap((c) => {
+    if (!c.speakers.some((s) => s.doc === d.id && renamed.has(s.name))) return [];
+    const taken = new Set(p.cases.flatMap((x) => x.speakers.filter((s) => s.doc === d.id && !renamed.has(s.name)).map((s) => s.name)));
+    return [{ ...c, speakers: c.speakers.flatMap((s) => (s.doc !== d.id || !renamed.has(s.name) ? [s] : taken.has(renamed.get(s.name)!) ? [] : [{ ...s, name: renamed.get(s.name)! }])) }];
+  });
+
+  const cut = (s: string) => (s.length > 300 ? `${s.slice(0, 300)}…` : s);
+  const log = [{ at: now(), user: o.user, action: 'correct text', detail: `${d.name}${spots.length > 1 ? ` (${spots.length} places)` : ''}: "${cut(old)}" → "${cut(next)}"` }];
+  return { change: { upsert: { documents: [doc], ...(codings.length ? { codings } : {}), ...(cases.length ? { cases } : {}) }, log }, places: spots.length };
 }
 
 /**

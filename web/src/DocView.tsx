@@ -1,7 +1,7 @@
 // Reading and coding a document: highlights, coding stripes in the margin, a popover to code the selected
 // text, and an inspector for the codings at a place, the selected code, or the document.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, X, Trash2, Quote, Search, ChevronUp, ChevronDown, Wand2, FileUp, MoveHorizontal, Bot } from 'lucide-react';
+import { Check, X, Trash2, Quote, Search, ChevronUp, ChevronDown, Wand2, FileUp, MoveHorizontal, Bot, Pencil } from 'lucide-react';
 import { codePath, codeTree, caseOfDoc, descendants, type Coding, type Project } from '../../core/model.ts';
 import { bySpeaker, speakerCases, speakers, speakersIn, casesIn } from '../../core/speakers.ts';
 import { regions, retrieve } from '../../core/analysis.ts';
@@ -365,6 +365,8 @@ export function DocView({ onImport }: { onImport: () => void }) {
           x={pending.x}
           y={pending.y}
           text={d.text.slice(pending.start, pending.end)}
+          doc={d.id}
+          start={pending.start}
           onClose={() => {
             setPending(null);
             selection.current = null;
@@ -435,10 +437,14 @@ function Piece({
 
 // ---------- Popover for coding the selected text ----------
 
-function CodePopover({ x, y, text, onClose, onDone }: { x: number; y: number; text: string; onClose: () => void; onDone: () => void }) {
+function CodePopover({ x, y, text, doc, start, onClose, onDone }: { x: number; y: number; text: string; doc: string; start: number; onClose: () => void; onDone: () => void }) {
   const { p, s, me, run, codeSelection, setCode } = useCtx();
   const [q, setQ] = useState('');
   const [hi, setHi] = useState(0);
+  /** The passage while it is being corrected */
+  const [fixed, setFixed] = useState<string | null>(null);
+  const [everywhere, setEverywhere] = useState(false);
+  const others = useMemo(() => (fixed === null || text.length > 200 ? 0 : ops.placesOf(p.documents.find((x) => x.id === doc)?.text ?? '', text).filter((i) => i !== start).length), [fixed === null, p.documents, doc, text, start]);
   const ref = useRef<HTMLDivElement>(null);
   const recent = recentCodes(s.id).filter((id) => p.codes.some((c) => c.id === id));
   const all = codeTree(p).map((x) => x.code);
@@ -487,8 +493,42 @@ function CodePopover({ x, y, text, onClose, onDone }: { x: number; y: number; te
   const [h, setH] = useState(360);
   useLayoutEffect(() => {
     if (ref.current) setH(ref.current.offsetHeight);
-  }, [options.length]);
+  }, [options.length, fixed === null, others > 0]);
+  const saveText = () => {
+    if (fixed === null) return;
+    if (fixed === text) return onClose();
+    let places = 0;
+    const ok = run(() => {
+      const r = ops.correctText(p, { doc, start, end: start + text.length, text: fixed, user: me.id, everywhere: everywhere && others > 0 });
+      places = r.places;
+      return r.change;
+    }, t('undoCorrect'));
+    if (!ok) return;
+    if (places > 1) toast(t('correctedPlaces', { n: places }));
+    onDone();
+  };
   const top = Math.max(8, Math.min(y, window.innerHeight - h - 12));
+  if (fixed !== null)
+    return (
+      <div className="popover code-pop fix-pop" ref={ref} style={{ left: Math.max(8, x - 300), top }} role="dialog" aria-label={t('correctText')} onKeyDown={(e) => (e.key === 'Escape' ? onClose() : e.key === 'Enter' && (e.metaKey || e.ctrlKey) && saveText())}>
+        <textarea className="input" autoFocus rows={Math.min(10, Math.max(2, Math.ceil(text.length / 36)))} value={fixed} onChange={(e) => setFixed(e.target.value)} aria-label={t('correctText')} />
+        {others > 0 && (
+          <label className="check">
+            <input type="checkbox" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} />
+            {t('correctEverywhere', { n: others })}
+          </label>
+        )}
+        <p className="muted small">{t('correctHint')}</p>
+        <div className="fix-actions">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancel')}
+          </button>
+          <button type="button" className="btn primary" disabled={fixed === text} onClick={saveText}>
+            {t('save')}
+          </button>
+        </div>
+      </div>
+    );
   return (
     <div
       className="popover code-pop"
@@ -511,6 +551,9 @@ function CodePopover({ x, y, text, onClose, onDone }: { x: number; y: number; te
         <input className="input" autoFocus placeholder={t('codeAsPlaceholder')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('codeAsPlaceholder')} />
         <button type="button" className="icon-btn" title={t('inVivo')} aria-label={t('inVivo')} onClick={inVivo}>
           <Quote size={14} />
+        </button>
+        <button type="button" className="icon-btn" title={t('correctText')} aria-label={t('correctText')} onClick={() => setFixed(text)}>
+          <Pencil size={14} />
         </button>
       </div>
       <ul className="pop-list" role="listbox">

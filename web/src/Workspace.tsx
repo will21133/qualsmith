@@ -430,7 +430,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           ref={fileRef}
           type="file"
           multiple
-          accept=".txt,.md,.docx,.odt,.rtf,.pdf"
+          accept=".txt,.md,.docx,.odt,.rtf,.pdf,.vtt,.srt"
           hidden
           onChange={(e) => {
             const fs = [...(e.target.files ?? [])];

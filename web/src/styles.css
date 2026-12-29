@@ -1916,3 +1916,27 @@ tr:hover .icon-btn.hover,
 
 .cc-actions { flex-wrap: wrap; }
 .caret { flex: none; }
+
+/* ---------- Correcting the text ---------- */
+.fix-pop {
+  padding: 10px;
+}
+.fix-pop textarea {
+  width: 100%;
+  resize: vertical;
+  line-height: 1.5;
+}
+.fix-pop .check {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+.fix-pop p {
+  margin: 8px 0;
+}
+.fix-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
