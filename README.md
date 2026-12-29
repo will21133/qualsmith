@@ -10,8 +10,8 @@ NVivo, ATLAS.ti and MAXQDA do this too, and more. They also cost money every yea
 
 ## From transcript to chapter
 
-1. **Drop in the transcripts.** Word, PDF with selectable text, or plain text.
-2. **Read and code.** Select a sentence, type a name, press Enter. Codes can overlap, be renamed, merged, or dragged under a theme later. Everything can be undone.
+1. **Drop in the transcripts.** Word, PDF with selectable text, plain text, or the subtitle file from Zoom, Teams or a transcription program (`.vtt`, `.srt`).
+2. **Read and code.** Select a sentence, type a name, press Enter. Codes can overlap, be renamed, merged, or dragged under a theme later. Everything can be undone. If you find a typing error on the way, correct it there; the codes stay on their words.
 3. **Read across interviews.** Pick a theme and all its passages stand in one list, with the person and the paragraph.
 4. **Count carefully.** How many participants mention it? Do first-years differ from final-years? A table says so, and a click on any number shows the passages behind it.
 5. **Write.** Quotes and codebook go to Word. The codebook can go straight into the appendix.
@@ -23,7 +23,6 @@ NVivo, ATLAS.ti and MAXQDA do this too, and more. They also cost money every yea
 ## Before you rely on it
 
 - It does **not** transcribe recordings, and it cannot code audio, video or pictures.
-- You cannot fix typos in a transcript after importing it, so tidy it first.
 - It is an early version. Your work is saved as you type and backed up automatically, but keep your own copies as well.
 - Projects can be exchanged with NVivo, ATLAS.ti and MAXQDA as REFI-QDA files (`.qdpx`). Reading was tested with real MAXQDA and ATLAS.ti projects, and exported files follow the official format, but I have not opened one in NVivo itself. Try it before you depend on it.
 
@@ -33,7 +32,7 @@ Other free options: [QualCoder](https://github.com/ccbogel/QualCoder) handles au
 
 [Download](https://github.com/will21133/qualsmith/releases/latest) `arm64.dmg` for a Mac with an M-series chip, `x86_64.dmg` for a Mac with Intel, or `x64-setup.exe` for Windows 10 or 11. For Linux there is a `.deb` (Ubuntu 22.04 or newer) and an `.AppImage`. Then choose **Try the example** to look around with three short invented interviews.
 
-The first start brings a warning, because I have not bought a developer certificate. Mac: **System Settings → Privacy & Security → Open Anyway**. Windows: **More info → Run anyway**. The installers are built in public by [GitHub Actions](https://github.com/will21133/qualsmith/actions).
+The first start brings a warning, because I have not bought a developer certificate. Mac: **System Settings → Privacy & Security → Open Anyway**. Windows: **More info → Run anyway**. The installers are built in public by [GitHub Actions](https://github.com/will21133/qualsmith/actions). It goes online only when you ask it to check for a new version, and then it asks GitHub for the version number and nothing more.
 
 ## AI, only if you want it
 
@@ -54,8 +53,9 @@ By default nothing is shared with anyone. If your ethics approval and your parti
 
 | | |
 |---|---|
-| **Import** | Word (.docx), PDF (text layer), plain text, RTF, OpenDocument (.odt); UTF-8, UTF-16, GB18030 (Chinese Windows) and Windows-1252 text. Drag and drop. |
+| **Import** | Word (.docx), PDF (text layer), plain text, RTF, OpenDocument (.odt), subtitles (.vtt, .srt; joined into turns with speaker and time); UTF-8, UTF-16, GB18030 (Chinese Windows) and Windows-1252 text. Drag and drop. |
 | **Coding** | Select text and type a code name (or pick a recent one with 1–9); select text and click a code; in vivo codes from the selected words. Overlapping codes, coding stripes in the margin, paragraph numbers, find in document. Full undo and redo. |
+| **Corrections** | Select a passage and correct it, in one place or everywhere in the document. Codes stay on their words, and the change is written to the project log. |
 | **Codebook** | Nested codes (drag to move), colours, definitions with inclusion and exclusion criteria; merge, move and delete codes. Export as Word, Excel or REFI-QDA codebook (.qdc). |
 | **Memos** | On the project, a document, a code, a case or a single coded passage; all of them as one Word file. |
 | **Cases and attributes** | One case per participant, with attributes such as gender, age or school; import the attribute table from Excel or CSV. **Focus groups**: speaker labels (`Leo:`, `[00:12:31] Leo:`, `Leo 0:12`) are recognised, and each passage counts for the person who said it. |
