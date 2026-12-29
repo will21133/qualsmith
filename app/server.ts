@@ -62,7 +62,7 @@ export function importFile(name: string, buf: Buffer, coder: string): { project:
     return { project: parseProject(raw), report: [] };
   }
   if (ext === 'qdpx') {
-    const z = new ZipReader(buf, 'REFI-QDA project');
+    const z = new ZipReader(buf, 'REFI-QDA project', 'REFI-QDA 项目文件');
     const qde = [...z.entries.keys()].find((k) => /(^|\/)project\.qde$/i.test(k)) ?? [...z.entries.keys()].find((k) => /\.qde$/i.test(k));
     if (!qde) throw new UserError('This .qdpx file has no project.qde inside.', '这个 .qdpx 文件里没有 project.qde。');
     const prefix = qde.includes('/') ? qde.slice(0, qde.lastIndexOf('/') + 1) : '';

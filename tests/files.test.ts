@@ -9,7 +9,7 @@ import { documentText, decodeText, docxText, rtfText, xlsxRows, parseDelimited, 
 import { writeDocx, writeXlsx, makeExport } from '../app/exporters.ts';
 import { zip, ZipReader } from '../app/zip.ts';
 import { importFile } from '../app/server.ts';
-import { codePath, applyChange, emptyProject } from '../core/model.ts';
+import { aboutFile, codePath, applyChange, emptyProject } from '../core/model.ts';
 import { exportProject } from '../core/refi.ts';
 import * as ops from '../core/ops.ts';
 
@@ -48,6 +48,41 @@ test('RTF: control words removed, unicode and code page characters decoded', () 
   const U = (n: number) => `${B}u${n}?`;
   const rtf = `{${B}rtf1${B}ansi${B}deff0{${B}fonttbl{${B}f0 Times;}}{${B}colortbl;${B}red0${B}green0${B}blue0;}${B}f0 Caf${B}'e9 ${B}b bold${B}b0${B}par Second line ${U(8220)}quoted${U(8221)}${B}par{${B}*${B}generator X;}${U(20320)}${U(22909)}}`;
   assert.equal(rtfText(rtf), 'Café bold\nSecond line “quoted”\n你好');
+});
+
+test('RTF as TextEdit on the Mac writes it: a backslash at the end of a line is a paragraph', () => {
+  assert.equal(rtfText('{\\rtf1\\ansi\\ansicpg1252\\cocoartf2822\n{\\fonttbl\\f0\\fswiss Helvetica;}\n\\f0\\fs24 I: How was it?\\\nMia: Fine.\\\n\\\nI: \\uc0\\u20320 \\u22909 }'), 'I: How was it?\nMia: Fine.\n\nI: 你好');
+  assert.equal(rtfText('{\\rtf1 a\\\r\nb\\\rc}'), 'a\nb\nc');
+  // Bytes in the code page the file names
+  assert.equal(rtfText("{\\rtf1\\ansi\\ansicpg936 \\'c4\\'e3\\'ba\\'c3}"), '你好');
+});
+
+test('European files are not taken for Chinese, however short', () => {
+  for (const s of ['Müller: schön', 'Zoë', 'pää', 'Tämä on hyvää', 'Größe für Übergänge', 'señor, ¿qué?', 'François: déjà vu', 'smörgåsbord på ön']) assert.equal(decodeText(Buffer.from(s, 'latin1')), s);
+  assert.equal(decodeText(Buffer.from([0x49, 0x92, 0x6d, 0x20, 0x93, 0x6f, 0x6b, 0x94])), 'I’m “ok”');
+  // 访谈者：你好 / Mia：好的 / 怡
+  assert.equal(decodeText(Buffer.from('b7c3ccb8d5dfa3bac4e3bac3', 'hex')), '访谈者：你好');
+  assert.equal(decodeText(Buffer.from('4d6961a3babac3b5c4', 'hex')), 'Mia：好的');
+  assert.equal(decodeText(Buffer.from('e2f9', 'hex')), '怡');
+});
+
+test('Word: text boxes once, moved text only at its new place', () => {
+  const r = (t: string) => `<w:r><w:t xml:space="preserve">${t}</w:t></w:r>`;
+  const p = (x: string) => `<w:p>${x}</w:p>`;
+  const box = (x: string) => `<w:txbxContent>${x}</w:txbxContent>`;
+  const read = (body: string) => docxText(zip([{ name: 'word/document.xml', data: `<?xml version="1.0"?><w:document xmlns:w="w" xmlns:mc="mc" xmlns:v="v"><w:body>${body}</w:body></w:document>` }]));
+  const both = (a: string, b: string) => `<w:r><mc:AlternateContent><mc:Choice>${a}</mc:Choice><mc:Fallback><w:pict>${b}</w:pict></mc:Fallback></mc:AlternateContent></w:r>`;
+  assert.equal(read(p(r('Before') + both(box(p(r('Box')) + p(r('second line'))), box(p(r('Box'))))) + p(r('After'))), 'Before\nBox\nsecond line\nAfter');
+  assert.equal(read(p(both('<w:drawing/>', box(p(r('Old only')))))), 'Old only');
+  assert.equal(read(p(both(box(p(r('Alone'))), ''))), 'Alone');
+  assert.equal(read(p(`<w:moveFrom>${r('moved')}</w:moveFrom>${r('stays')}`) + p(`<w:moveTo>${r('moved')}</w:moveTo>`)), 'stays\nmoved');
+  assert.equal(read(p(r('a')) + p(`<w:pPr><w:rPr><w:moveFrom/></w:rPr></w:pPr><w:moveFrom>${r('gone')}</w:moveFrom>`) + p('') + p(r('b'))), 'a\n\nb');
+});
+
+test('messages about damaged files name the file and are in one language', async () => {
+  assert.equal(aboutFile('a.docx', 'It is damaged.'), 'a.docx: It is damaged.');
+  assert.equal(aboutFile('a.pdf', '“a.pdf”没有文字层。'), '“a.pdf”没有文字层。');
+  await assert.rejects(() => documentText('a.docx', Buffer.from('PKnonsense')), (e: any) => /Word document/.test(e.message) && /Word 文档/.test(e.zh) && !/document/.test(e.zh));
 });
 
 /** A small valid PDF with one line of text per page. */

@@ -13,7 +13,7 @@ interface Entry {
 export class ZipReader {
   private buf: Buffer;
   entries: Map<string, Entry>;
-  constructor(buf: Buffer, what = 'file') {
+  constructor(buf: Buffer, what = 'file', zh = '文件') {
     this.buf = buf;
     let eocd = -1;
     for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) {
@@ -22,12 +22,12 @@ export class ZipReader {
         break;
       }
     }
-    if (eocd < 0) throw new UserError(`This is not a valid ${what} (not a zip archive).`, `这不是有效的${what}（不是 zip 压缩包）。`);
+    if (eocd < 0) throw new UserError(`This is not a valid ${what} (not a zip archive).`, `这不是有效的 ${zh}（不是 zip 压缩包）。`);
     const count = buf.readUInt16LE(eocd + 10);
     let p = buf.readUInt32LE(eocd + 16);
     this.entries = new Map();
     for (let k = 0; k < count; k++) {
-      if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw new UserError(`The ${what} is damaged.`, `${what}已损坏。`);
+      if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw new UserError(`The ${what} is damaged.`, `${zh}已损坏。`);
       const flags = buf.readUInt16LE(p + 8);
       const method = buf.readUInt16LE(p + 10);
       const size = buf.readUInt32LE(p + 20);

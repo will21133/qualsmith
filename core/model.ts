@@ -10,7 +10,7 @@
 // from an AI assistant to the latest version of the file without conflicts.
 import { z } from 'zod';
 
-export const APP_VERSION = '0.1.4';
+export const APP_VERSION = '0.1.5';
 export const FILE_EXT = '.qualsmith';
 export const FORMAT = 'qualsmith';
 
@@ -21,6 +21,9 @@ export class UserError extends Error {
     this.zh = zh ?? en;
   }
 }
+
+/** With several files at once, a message must say which file it is about. */
+export const aboutFile = (name: string, message: string): string => (message.includes(name) ? message : `${name}: ${message}`);
 
 export function asUserError(e: unknown): UserError {
   if (e instanceof UserError) return e;

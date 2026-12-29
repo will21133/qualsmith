@@ -1,5 +1,5 @@
 // Who speaks where in a transcript, and to which case a passage belongs.
-// Recognised labels at the start of a line: "Leo:", "[00:12:31] Leo:", "Leo (00:12):", "小林：", and a line of its own "Leo 00:12:31".
+// Recognised labels at the start of a line: "Leo:", "[00:12:31] Leo:", "Leo (00:12):", "小林：", "**Leo:**" (Markdown), and a line of its own "Leo 00:12:31".
 import type { Case, Doc, Project } from './model.ts';
 
 export interface Turn {
@@ -15,7 +15,8 @@ export interface Turn {
 const CLOCK = '\\d{1,2}:\\d{2}(?::\\d{2})?(?:[.,]\\d{1,3})?';
 const TIME = `[\\[(（【<]?\\s*${CLOCK}(?:\\s*(?:-->|[-–—])\\s*${CLOCK})?\\s*[\\])）】>]?`;
 const NAME = '[\\p{L}\\p{N}][^\\n:：\\[\\]?!;,"“”。，？！；、]{0,39}?';
-const LABEL = new RegExp(`^[ \\t]*(${TIME}[ \\t]*[-–—]?[ \\t]*)?(${NAME})[ \\t]*(${TIME}[ \\t]*)?[:：](?!\\d\\d)[ \\t]*`, 'u');
+const BOLD = '(?:\\*\\*|__)?';
+const LABEL = new RegExp(`^[ \\t]*${BOLD}(${TIME}[ \\t]*[-–—]?[ \\t]*)?${BOLD}(${NAME})${BOLD}[ \\t]*(${TIME}[ \\t]*)?${BOLD}[:：]${BOLD}(?!\\d\\d)[ \\t]*`, 'u');
 /** Name and time on a line of their own, as Teams and Zoom write them */
 const HEADING = new RegExp(`^[ \\t]*(?:(${NAME})[ \\t]+${TIME}|${TIME}[ \\t]+(${NAME}))[ \\t]*$`, 'u');
 

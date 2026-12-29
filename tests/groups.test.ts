@@ -54,6 +54,9 @@ test('speaker labels: time stamps, own lines, single turns; headers and sentence
   assert.equal(GROUP.slice(t[1].text, t[1].end).trim(), 'The first month was chaos. Nobody could tell me why.');
   assert.match(GROUP.slice(t[2].text, t[2].end), /\[laughter\]/);
   const names = (text: string) => { let q = emptyProject('x'); q = ap(q, ops.addDocument(q, 'a', text).change); return speakers(q).map((x) => x.name).sort(); };
+  // Markdown bold, as many transcription services write it
+  assert.deepEqual(names('**Mia:** hello\n**I:** hi\n**Mia:** ok\n**I:** good'), ['I', 'Mia']);
+  assert.deepEqual(names('**小林**：你好\n**[00:03] 主持人:** 好\n**小林**：嗯\n**[00:09] 主持人:** 好'), ['主持人', '小林']);
   assert.deepEqual(names('Anna Berg   0:12\nHello there.\nTom   0:20\nHi.\nAnna Berg   0:31\nWell.'), ['Anna Berg', 'Tom']);
   assert.deepEqual(names('主持人：大家好。\n小林：我先说。\n主持人：请。\n老周（00:12）：我也说。'), ['主持人', '小林', '老周']);
   assert.deepEqual(names('Leo (00:12): Yes.\nMia (00:15): No.\nLeo (00:20): Why?'), ['Leo', 'Mia']);

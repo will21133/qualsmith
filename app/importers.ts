@@ -6,6 +6,32 @@ import { ZipReader } from './zip.ts';
 
 export const DOC_EXT = ['txt', 'md', 'docx', 'odt', 'rtf', 'pdf'];
 
+/**
+ * Whether bytes that are no UTF-8 are Chinese (GB18030) rather than Western European (Windows-1252).
+ * Chinese characters are pairs of high bytes; in European words a high byte mostly stands alone among ASCII letters.
+ */
+export function looksChinese(b: Uint8Array): boolean {
+  const letter = (c: number | undefined) => c !== undefined && ((c >= 65 && c <= 90) || (c >= 97 && c <= 122));
+  let chinese = 0;
+  let western = 0;
+  const n = Math.min(b.length, 200_000);
+  for (let i = 0; i < n; i++) {
+    if (b[i] < 0x80) continue;
+    let j = i;
+    while (j < b.length && b[j] >= 0x80) j++;
+    for (let k = i; k < j; k += 2) {
+      if (k + 1 >= j) western++;
+      // Punctuation and the 3755 common characters
+      else if (b[k + 1] >= 0xa1 && ((b[k] >= 0xa1 && b[k] <= 0xa3) || (b[k] >= 0xb0 && b[k] <= 0xd7))) chinese++;
+      // Rare characters look like two accented letters: pää
+      else if (letter(b[i - 1]) || letter(b[j])) western++;
+      else chinese++;
+    }
+    i = j;
+  }
+  return chinese > western && !new TextDecoder('gb18030').decode(b.subarray(0, n)).slice(0, -2).includes('\ufffd');
+}
+
 /** Decode text bytes: UTF-8 (with or without BOM), UTF-16 with a BOM, else GB18030 or Windows-1252. */
 export function decodeText(buf: Buffer): string {
   if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf.subarray(2));
@@ -13,23 +39,20 @@ export function decodeText(buf: Buffer): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, '');
   } catch {
-    // Not UTF-8: Chinese Windows files are usually GB18030 (GBK); otherwise Windows-1252
-    const gb = new TextDecoder('gb18030').decode(buf);
-    const cjk = (gb.match(/[一-鿿]/g) ?? []).length;
-    const odd = (gb.match(/[\uFFFD\u0080-\u00ff]/g) ?? []).length;
-    return cjk > odd ? gb : new TextDecoder('windows-1252').decode(buf);
+    return new TextDecoder(looksChinese(buf) ? 'gb18030' : 'windows-1252').decode(buf);
   }
 }
 
 /** Paragraph text of a Word document (body, tables; footnotes left out). */
 export function docxText(buf: Buffer): string {
-  const z = new ZipReader(buf, 'Word document');
+  const z = new ZipReader(buf, 'Word document', 'Word 文档');
   const xml = z.text('word/document.xml');
   if (!xml) throw new UserError('This Word file has no document text.', '这个 Word 文件里没有正文。');
   const body = parseXml(xml);
   const out: string[] = [];
   const para = (p: XmlNode): string => {
     let s = '';
+    const boxes: string[] = [];
     const walk = (n: XmlNode) => {
       for (const c of n.children) {
         if (c.local === 't') s += c.text;
@@ -38,16 +61,32 @@ export function docxText(buf: Buffer): string {
         else if (c.local === 'noBreakHyphen') s += '-';
         else if (c.local === 'sym') s += '';
         else if (c.local === 'delText' || c.local === 'instrText' || c.local === 'footnoteReference' || c.local === 'commentReference') continue;
-        else if (c.local === 'del') continue; // tracked deletions
+        else if (c.local === 'del' || c.local === 'moveFrom') continue; // tracked deletions, and the old place of moved text
+        else if (c.local === 'AlternateContent') {
+          // The same thing twice, for new and for old versions of Word: one of them is enough
+          const [before, n0] = [s, boxes.length];
+          for (const v of [...kids(c, 'Choice'), ...kids(c, 'Fallback')]) {
+            walk(v);
+            if (s !== before || boxes.length > n0) break;
+          }
+        } else if (c.local === 'txbxContent') {
+          // A text box: lines of their own after the paragraph it is attached to
+          for (const q of c.children) if (q.local === 'p') boxes.push(para(q));
+        }
         else walk(c);
       }
     };
     walk(p);
-    return s;
+    return [s, ...boxes].filter((x, i) => (i === 0 ? x || !boxes.length : x)).join('\n');
   };
   const block = (n: XmlNode) => {
     for (const c of n.children) {
-      if (c.local === 'p') out.push(para(c));
+      if (c.local === 'p') {
+        const text = para(c);
+        // A paragraph that was deleted or moved away as a whole leaves no empty line
+        const mark = kids(kids(c, 'pPr')[0], 'rPr')[0];
+        if (text || !mark?.children.some((x) => x.local === 'del' || x.local === 'moveFrom')) out.push(text);
+      }
       else if (c.local === 'tbl') {
         for (const tr of kids(c, 'tr')) {
           const cells = kids(tr, 'tc').map((tc) => kids(tc, 'p').map(para).join(' ').trim());
@@ -62,7 +101,7 @@ export function docxText(buf: Buffer): string {
 
 /** Paragraph text of an OpenDocument text file. */
 export function odtText(buf: Buffer): string {
-  const z = new ZipReader(buf, 'OpenDocument file');
+  const z = new ZipReader(buf, 'OpenDocument file', 'OpenDocument 文件');
   const xml = z.text('content.xml');
   if (!xml) throw new UserError('This file has no document text.', '这个文件里没有正文。');
   const out: string[] = [];
@@ -88,6 +127,8 @@ export function odtText(buf: Buffer): string {
   return out.join('\n');
 }
 
+const CODE_PAGES: Record<number, string> = { 932: 'shift_jis', 936: 'gb18030', 949: 'euc-kr', 950: 'big5', 874: 'windows-874', 10000: 'macintosh' };
+
 /** Plain text of an RTF file (control words removed; \uN escapes and \'hh code page bytes decoded). */
 export function rtfText(src: string): string {
   let out = '';
@@ -95,9 +136,10 @@ export function rtfText(src: string): string {
   const skipDest = /^(fonttbl|colortbl|stylesheet|info|pict|object|header|footer|headerl|headerr|footerl|footerr|footnote|themedata|colorschememapping|latentstyles|datastore|xmlnstbl|listtable|listoverridetable|rsidtbl|generator|\*)$/;
   const stack: { skip: boolean; uc: number }[] = [{ skip: false, uc: 1 }];
   let bytes: number[] = [];
+  let codePage = 'windows-1252';
   const flush = () => {
     if (bytes.length) {
-      out += new TextDecoder('windows-1252').decode(Uint8Array.from(bytes));
+      out += new TextDecoder(codePage).decode(Uint8Array.from(bytes));
       bytes = [];
     }
   };
@@ -114,7 +156,7 @@ export function rtfText(src: string): string {
       if (stack.length > 1) stack.pop();
       i++;
     } else if (c === '\\') {
-      const m = src.slice(i).match(/^\\([a-zA-Z]+)(-?\d+)? ?|^\\'([0-9a-fA-F]{2})|^\\(.)/);
+      const m = src.slice(i).match(/^\\([a-zA-Z]+)(-?\d+)? ?|^\\'([0-9a-fA-F]{2})|^\\(\r\n|[^])/);
       if (!m) {
         i++;
         continue;
@@ -130,6 +172,9 @@ export function rtfText(src: string): string {
         if (m[4] === '*') top.skip = true;
         else if (!top.skip && '\\{}'.includes(m[4])) out += m[4];
         else if (!top.skip && m[4] === '~') out += '\u00A0';
+        else if (!top.skip && m[4] === '_') out += '-';
+        // A backslash at the end of a line is a paragraph: this is how TextEdit on the Mac writes them
+        else if (!top.skip && /[\r\n]/.test(m[4])) out += '\n';
         continue;
       }
       const word = m[1];
@@ -138,6 +183,7 @@ export function rtfText(src: string): string {
       else if (top.skip) continue;
       else if (word === 'par' || word === 'line' || word === 'row') out += '\n';
       else if (word === 'tab' || word === 'cell') out += '\t';
+      else if (word === 'ansicpg') codePage = CODE_PAGES[arg ?? 0] ?? (arg && arg >= 1250 && arg <= 1258 ? `windows-${arg}` : codePage);
       else if (word === 'uc') top.uc = arg ?? 1;
       else if (word === 'u' && arg !== undefined) {
         out += String.fromCharCode(arg < 0 ? arg + 65536 : arg);
@@ -272,7 +318,7 @@ export function parseDelimited(text: string): string[][] {
 
 /** First sheet of an .xlsx as rows of text (shared and inline strings, numbers). */
 export function xlsxRows(buf: Buffer): string[][] {
-  const z = new ZipReader(buf, 'Excel file');
+  const z = new ZipReader(buf, 'Excel file', 'Excel 文件');
   const shared = (() => {
     const x = z.text('xl/sharedStrings.xml');
     if (!x) return [];
