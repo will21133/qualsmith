@@ -22,7 +22,7 @@ import {
   UserRound,
   Plug,
 } from 'lucide-react';
-import { codeTree, codePath, applyChange, mergeChanges, descendants, normalizeText, type Project, type User, type Change, type Code } from '../../core/model.ts';
+import { aboutFile, codeTree, codePath, applyChange, mergeChanges, descendants, normalizeText, type Project, type User, type Change, type Code } from '../../core/model.ts';
 import * as ops from '../../core/ops.ts';
 import { frequencies, regions, retrieve } from '../../core/analysis.ts';
 import { casesOfDoc } from '../../core/speakers.ts';
@@ -272,7 +272,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
       const notes: string[] = [];
       for (const x of out) {
         if (x.error) {
-          errors.push(getLang() === 'zh' ? (x.zh ?? x.error) : x.error);
+          errors.push(aboutFile(x.name, getLang() === 'zh' ? (x.zh ?? x.error) : x.error));
           continue;
         }
         try {
@@ -289,7 +289,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           first ??= r.doc.id;
           if (x.note) notes.push(`${x.name}: ${loc(x.note)}`);
         } catch (e) {
-          errors.push(errText(e));
+          errors.push(aboutFile(x.name, errText(e)));
         }
       }
       if (apply(change, t('undoImport'))) {

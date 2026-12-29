@@ -22,6 +22,9 @@ export class UserError extends Error {
   }
 }
 
+/** With several files at once, a message must say which file it is about. */
+export const aboutFile = (name: string, message: string): string => (message.includes(name) ? message : `${name}: ${message}`);
+
 export function asUserError(e: unknown): UserError {
   if (e instanceof UserError) return e;
   return new UserError(`Unexpected error: ${(e as Error)?.message ?? e}`, `意外错误：${(e as Error)?.message ?? e}`);
