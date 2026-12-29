@@ -1,4 +1,5 @@
 // Start page: projects on this computer, new project, open a file, example project.
+import { UpdateNote } from './UpdateNote.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { FolderOpen, Plus, FileUp, MoreHorizontal, BookOpen, Languages, Plug, Bot } from 'lucide-react';
 import { api, fileBase64, type ProjectInfo } from './api.ts';
@@ -141,6 +142,9 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
         </section>
         )}
       </main>
+      <footer className="update-foot">
+        <UpdateNote app="Qualsmith" />
+      </footer>
       {dialog === 'new' && <NewProjectDialog onClose={() => setDialog(null)} onCreated={onOpen} />}
       {dialog && typeof dialog === 'object' && 'who' in dialog && <WhoDialog id={dialog.who} onDone={() => onOpen(dialog.who)} />}
       {dialog === 'ai' && <AIDialog onClose={() => setDialog(null)} />}
