@@ -34,6 +34,7 @@ import { DocView } from './DocView.tsx';
 import { Analysis, showPassages } from './Analysis.tsx';
 import { CodebookView, CasesView, MemosView, AIView } from './Views.tsx';
 import { AIDialog, CodeDialog, MergeDialog, MoveDialog, CoderDialog, CodeMemoDialog, Logo, savedToast } from './dialogs.tsx';
+import { DesktopLink, ONLINE } from './online.tsx';
 
 export type View = 'code' | 'codebook' | 'cases' | 'analysis' | 'memos' | 'ai';
 
@@ -367,7 +368,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
               { label: t('addCoder'), run: () => setDialogNode(<CoderDialog onClose={() => setDialogNode(null)} onDone={(u) => (setCurrentCoder(s.id, u), setCoderId(u))} />) },
             ]}
           />
-          <button
+          {ONLINE ? <DesktopLink app="qualsmith" className="label" size={14} /> : (<button
             type="button"
             className={`btn ghost ai-toggle${p.aiAccess ? ' on' : ''}`}
             title={p.aiAccess ? t('aiAccessOnHint') : t('aiAccessOffHint')}
@@ -375,7 +376,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           >
             <Plug size={14} /> <span className="label">{p.aiAccess ? t('aiOn') : t('aiOff')}</span>
             {suggestions > 0 && <span className="badge ai">{suggestions}</span>}
-          </button>
+          </button>)}
           <Menu
             align="right"
             trigger={(open) => (

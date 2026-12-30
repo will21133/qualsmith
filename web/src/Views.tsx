@@ -14,6 +14,7 @@ import { toast, Confirm } from './ui.tsx';
 import { SpeakerCases, Textarea } from './DocView.tsx';
 import { AIDialog, CodeDialog } from './dialogs.tsx';
 import { aiStatement as aiStatementText } from '../../core/statement.ts';
+import { DesktopLink, ONLINE } from './online.tsx';
 
 // ---------- Codebook ----------
 
@@ -471,9 +472,9 @@ export function AIView() {
         >
           {p.aiAccess ? t('turnOffAI') : t('turnOnAI')}
         </button>
-        <button type="button" className="btn ghost" onClick={() => dialog(<AIDialog onClose={() => dialog(null)} />)}>
+        {ONLINE ? <DesktopLink app="qualsmith" className="btn ghost" size={14} /> : (<button type="button" className="btn ghost" onClick={() => dialog(<AIDialog onClose={() => dialog(null)} />)}>
           <Plug size={14} /> {t('connectAI')}
-        </button>
+        </button>)}
       </section>
 
       <div className="page-head">

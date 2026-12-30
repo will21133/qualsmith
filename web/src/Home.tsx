@@ -10,6 +10,7 @@ import { newId } from '../../core/model.ts';
 import { setCurrentCoder } from './state.ts';
 import exampleEn from './images/example-en.png';
 import exampleZh from './images/example-zh.png';
+import { DesktopLink, ONLINE } from './online.tsx';
 
 export function Home({ onOpen }: { onOpen: (id: string) => void }) {
   useLang();
@@ -45,9 +46,9 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
       <header className="home-top">
         <Logo />
         <span className="spacer" />
-        <button type="button" className="btn ghost" onClick={() => setDialog('ai')}>
+        {ONLINE ? <DesktopLink app="qualsmith" className="btn ghost" size={14} /> : (<button type="button" className="btn ghost" onClick={() => setDialog('ai')}>
           <Plug size={14} /> {t('connectAI')}
-        </button>
+        </button>)}
         <button type="button" className="btn ghost" title={t('language')} onClick={() => setLang(getLang() === 'zh' ? 'en' : 'zh')}>
           <Languages size={14} /> {getLang() === 'zh' ? 'English' : '中文'}
         </button>
@@ -136,9 +137,9 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
               ))}
             </ul>
           )}
-          <button type="button" className="link small data-folder" onClick={() => api.openDataFolder()}>
+          {!ONLINE && (<button type="button" className="link small data-folder" onClick={() => api.openDataFolder()}>
             <FolderOpen size={12} /> {t('openDataFolder')}
-          </button>
+          </button>)}
         </section>
         )}
       </main>

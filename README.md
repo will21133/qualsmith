@@ -2,7 +2,7 @@
 
 For the stage of a thesis where the interviews are done and someone has to make sense of them. You mark passages, give them codes, group the codes into themes, and get your quotes back sorted, with who said them. Free, for Mac and Windows.
 
-[**Download**](https://github.com/will21133/qualsmith/releases/latest) · [中文](docs/README.zh-CN.md)
+[**Use it in the browser**](https://will21133.github.io/qualsmith/online/) · [**Download**](https://github.com/will21133/qualsmith/releases/latest) · [中文](docs/README.zh-CN.md)
 
 ![Coding a passage of an interview, reading all passages of a theme, comparing groups, exporting](docs/images/demo.gif)
 
