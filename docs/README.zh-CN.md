@@ -1,8 +1,8 @@
 # Qualsmith：访谈和质性资料编码
 
-访谈做完了，十几份转录稿摊在面前，接下来怎么办？Qualsmith 用来做这一步：给段落贴码，把码归成主题，再把引文按主题整理好，注明是谁说的。免费，Mac 和 Windows 都能用。
+访谈做完了，十几份转录稿摊在面前，接下来怎么办？Qualsmith 用来做这一步：给段落贴码，把码归成主题，再把引文按主题整理好，注明是谁说的。免费，打开网页就能用，也有 Mac、Windows 和 Linux 版。
 
-[**在线使用**](https://will21133.github.io/qualsmith/online/?lang=zh) · [**下载**](https://github.com/will21133/qualsmith/releases/latest) · [English](../README.md)
+[**在线使用**](https://will21133.github.io/qualsmith/online/?lang=zh) · [**下载**](https://github.com/will21133/qualsmith/releases/latest) · [数字是怎么核对的](https://will21133.github.io/zh/checks/) · [English](../README.md)
 
 ![给访谈的一段话贴码，查看某个主题的全部段落，比较不同群体，导出](images/demo-zh.gif)
 
